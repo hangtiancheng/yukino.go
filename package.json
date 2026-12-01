@@ -1,0 +1,35 @@
+{
+  "packageManager": "pnpm@12.10.1",
+  "name": "yukino.go",
+  "version": "0.0.3",
+  "description": "Yukino",
+  "keywords": [
+    "Yukino"
+  ],
+  "license": "MIT",
+  "author": "https://github.com/hangtiancheng",
+  "type": "module",
+  "scripts": {
+    "lint": "go list -f '{{.Dir}}/...' -m | xargs golangci-lint run",
+    "lint:fix": "go list -f '{{.Dir}}/...' -m | xargs golangci-lint run --fix",
+    "tag": "node scripts/tag.js",
+    "format:go": "gofmt -w ./",
+    "format:task-flow": "pnpm --dir ./apps/task_flow/client format",
+    "format": "run-p format:*",
+    "git:config": "git config user.name hangtiancheng && git config user.email '161043261@qq.com'",
+    "git:commit": "git add -A && git commit -m \"feat: Introduce new features\"",
+    "git:push": "pnpm git:commit && git push origin main",
+    "release": "node scripts/release.js",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
+    "npm-run-all2": "^9.0.4"
+  },
+  "lint-staged": {
+    "*.{go,json,jsonc,js,cjs,mjs,jsx,ts,cts,mts,tsx,html,vue,css,scss,md,mdx}": [
+      "sh -c 'pnpm format'"
+    ]
+  }
+}

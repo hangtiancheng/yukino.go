@@ -1,0 +1,7 @@
+packages:
+  - apps/task_flow/client
+
+allowBuilds:
+  esbuild: true
+
+minimumReleaseAge: 0

@@ -1,0 +1,33 @@
+{
+  "name": "client",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "format": "prettier -w ./ --experimental-cli",
+    "check": "biome check --write ./"
+  },
+  "dependencies": {
+    "@lit-labs/router": "^0.1.4",
+    "jotai": "^3.0.1",
+    "lit": "^3.3.3",
+    "lucide-static": "^1.61.0",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.3",
+    "@playwright/test": "^1.64.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@yukino.js/lit-jsx": "file:../../../../yukino.js/packages/lit-jsx",
+    "@yukino.js/sentry": "file:../../../../yukino-sentry/sentry",
+    "daisyui": "^5.7.50",
+    "prettier": "^3.9.10",
+    "prettier-plugin-tailwindcss": "^0.8.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.5"
+  }
+}
