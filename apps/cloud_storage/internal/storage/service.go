@@ -29,6 +29,27 @@ import (
 //go:embed web/index.html
 var indexTemplate string
 
+//go:embed web/h-icon.svg
+var hIconSVG []byte
+
+//go:embed web/h-mark.svg
+var hMarkSVG []byte
+
+//go:embed web/h-icon.png
+var hIconPNG []byte
+
+//go:embed web/h-mark.png
+var hMarkPNG []byte
+
+//go:embed web/favicon.ico
+var faviconICO []byte
+
+//go:embed web/apple-touch-icon-180x180.png
+var appleTouchIcon []byte
+
+//go:embed web/theme-icon.js
+var themeIconJS []byte
+
 // Service is the HTTP front end of the cloud storage system.
 type Service struct {
 	cfg  *Config
@@ -55,6 +76,13 @@ func (s *Service) Handler() *yukino.Application {
 	app.Use(yukino.Recovery())
 	app.Use(s.accessLog())
 	app.Get("/", s.handleList)
+	app.Get("/h-icon.svg", serveAsset(hIconSVG, "image/svg+xml"))
+	app.Get("/h-mark.svg", serveAsset(hMarkSVG, "image/svg+xml"))
+	app.Get("/h-icon.png", serveAsset(hIconPNG, "image/png"))
+	app.Get("/h-mark.png", serveAsset(hMarkPNG, "image/png"))
+	app.Get("/favicon.ico", serveAsset(faviconICO, "image/x-icon"))
+	app.Get("/apple-touch-icon-180x180.png", serveAsset(appleTouchIcon, "image/png"))
+	app.Get("/theme-icon.js", serveAsset(themeIconJS, "text/javascript; charset=utf-8"))
 	app.Post("/upload", s.handleUpload)
 	prefix := strings.TrimSuffix(s.cfg.DownloadPrefix, "/")
 	app.Get(prefix+"/*name", s.handleDownload)
@@ -62,6 +90,15 @@ func (s *Service) Handler() *yukino.Application {
 	// http.ServeContent answers HEAD requests without a body.
 	app.Head(prefix+"/*name", s.handleDownload)
 	return app
+}
+
+// serveAsset answers a request with one of the embedded UI assets.
+func serveAsset(body []byte, contentType string) yukino.Middleware {
+	return func(ctx *yukino.Context, next func()) {
+		ctx.Set("Content-Type", contentType)
+		ctx.Set("Cache-Control", "public, max-age=86400")
+		ctx.Data(body)
+	}
 }
 
 // Run starts the HTTP server and blocks until ctx is cancelled, then shuts the
