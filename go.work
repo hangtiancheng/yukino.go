@@ -1,7 +1,6 @@
 go 1.26.0
 
 use (
-	./apps/agent_proxy
 	./apps/cloud_storage
 	./apps/raft_kv
 	./apps/scheduled_task

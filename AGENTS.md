@@ -17,5 +17,5 @@ The user will add license by himself.
     - apps/cloud_storage: cloud storage service and log backup daemon
     - apps/raft_kv: linearizable Raft key-value store
   - packages/\*: TypeScript clients
-  - scripts/\*: repo tooling (tag.js, release.js, rename.js)
+  - scripts/\*: repo tooling (tag.js, rename.js)
 - Client: packages/yukino-chat; Server: apps/chat

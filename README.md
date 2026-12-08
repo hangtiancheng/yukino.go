@@ -190,11 +190,10 @@ yukino.go/
 │   ├── scheduled_task/  # distributed cron / scheduled task service
 │   ├── cloud_storage/   # cloud storage service and log backup daemon
 │   ├── raft_kv/         # linearizable Raft key-value store
-│   ├── agent_proxy/     # coding-agent proxy, released as yukino-agent-proxy
 │   ├── chat/            # IM server                   (client: packages/yukino-chat)
 │   └── chatbot/         # RPC chatbot gateway
-├── packages/            # TypeScript clients (yukino-agent, yukino-chat)
-└── scripts/             # repo tooling (tag.js: module release tags, release.js: proxy binaries, rename.js)
+├── packages/            # TypeScript clients (yukino-chat)
+└── scripts/             # repo tooling (tag.js: module release tags, rename.js)
 ```
 
 Each module is a standalone Go module with its own `go.mod`, tests, and README. The workspace (`go.work`) wires them together for local development via `replace` directives.
