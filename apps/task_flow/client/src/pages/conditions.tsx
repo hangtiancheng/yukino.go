@@ -119,9 +119,9 @@ export class ConditionsPage extends AtomElement {
     const form = this.form;
     if (!form) return null;
     return (
-      <div class="bg-base-content/20 fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-sm">
+      <div class="fixed inset-0 z-40 flex items-center justify-center bg-base-content/20 p-4 backdrop-blur-sm">
         <div
-          class="card bg-base-100 max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto shadow-xl"
+          class="card max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto bg-base-100 shadow-xl"
           role="dialog"
           aria-modal="true"
           aria-label="Task editor"
@@ -133,7 +133,7 @@ export class ConditionsPage extends AtomElement {
               </h3>
               <button
                 aria-label="Close task editor"
-                class="btn btn-circle btn-ghost btn-sm rounded-full"
+                class="btn btn-circle rounded-full btn-ghost btn-sm"
                 onClick={() => (this.form = null)}
               >
                 <Icon name="x-circle" class="h-4 w-4" />
@@ -142,11 +142,11 @@ export class ConditionsPage extends AtomElement {
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Task name</span>
                 </div>
                 <input
-                  class="input input-sm w-full"
+                  class="input w-full input-sm"
                   value={form.name}
                   onInput={(e: Event) =>
                     this.patch({ name: (e.target as HTMLInputElement).value })
@@ -154,11 +154,11 @@ export class ConditionsPage extends AtomElement {
                 />
               </label>
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Watched table</span>
                 </div>
                 <input
-                  class="input input-sm w-full font-mono"
+                  class="input w-full font-mono input-sm"
                   value={form.table_name}
                   onInput={(e: Event) =>
                     this.patch({
@@ -170,11 +170,11 @@ export class ConditionsPage extends AtomElement {
             </div>
 
             <label class="flex flex-col gap-1.5">
-              <div class="text-base-content/70 text-xs">
+              <div class="text-xs text-base-content/70">
                 <span class="text-xs">Description</span>
               </div>
               <input
-                class="input input-sm w-full"
+                class="input w-full input-sm"
                 value={form.description}
                 onInput={(e: Event) =>
                   this.patch({
@@ -185,7 +185,7 @@ export class ConditionsPage extends AtomElement {
             </label>
 
             <label class="flex flex-col gap-1.5">
-              <div class="text-base-content/70 text-xs">
+              <div class="text-xs text-base-content/70">
                 <span class="text-xs">Prompt</span>
               </div>
               <textarea
@@ -202,11 +202,11 @@ export class ConditionsPage extends AtomElement {
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Model</span>
                 </div>
                 <input
-                  class="input input-sm w-full"
+                  class="input w-full input-sm"
                   value={form.model}
                   onInput={(e: Event) =>
                     this.patch({ model: (e.target as HTMLInputElement).value })
@@ -228,9 +228,9 @@ export class ConditionsPage extends AtomElement {
               </label>
             </div>
 
-            <div class="card-actions mt-2 justify-end">
+            <div class="mt-2 card-actions justify-end">
               <button
-                class="btn btn-ghost btn-sm rounded-full"
+                class="btn rounded-full btn-ghost btn-sm"
                 yukino-sentry-ev="conditions-form-cancel"
                 yukino-sentry-msg="Cancel condition task form"
                 onClick={() => (this.form = null)}
@@ -238,7 +238,7 @@ export class ConditionsPage extends AtomElement {
                 Cancel
               </button>
               <button
-                class={`btn btn-primary btn-sm rounded-full ${this.busy ? "loading" : ""}`}
+                class={`btn rounded-full btn-primary btn-sm ${this.busy ? "loading" : ""}`}
                 yukino-sentry-ev="conditions-form-submit"
                 yukino-sentry-msg={
                   form.id === null
@@ -268,7 +268,7 @@ export class ConditionsPage extends AtomElement {
           subtitle="Tasks triggered by inserts into a watched table"
           actions={
             <button
-              class="btn btn-primary btn-sm gap-1 rounded-full"
+              class="btn gap-1 rounded-full btn-primary btn-sm"
               yukino-sentry-ev="conditions-create-open"
               yukino-sentry-msg="Open new condition task form"
               onClick={() => (this.form = { ...emptyForm })}
@@ -279,11 +279,11 @@ export class ConditionsPage extends AtomElement {
           }
         />
 
-        <div class="card bg-base-100 ring-base-300/60 ring-1">
+        <div class="card bg-base-100 ring-1 ring-base-300/60">
           <div class="overflow-x-auto">
             <table class="table">
               <thead>
-                <tr class="text-base-content/60 text-xs uppercase">
+                <tr class="text-xs text-base-content/60 uppercase">
                   <th>ID</th>
                   <th>Task</th>
                   <th>Event</th>
@@ -295,18 +295,18 @@ export class ConditionsPage extends AtomElement {
                 {tasks.map((task) => (
                   <tr class="hover align-top">
                     <td class="font-mono text-xs">#{task.id}</td>
-                    <td class="min-w-[220px]">
+                    <td class="min-w-55">
                       <div class="font-medium">{task.name}</div>
-                      <div class="text-base-content/50 mt-0.5 max-w-[320px] truncate text-xs">
+                      <div class="mt-0.5 max-w-[320px] truncate text-xs text-base-content/50">
                         {task.description || ""}
                       </div>
                     </td>
                     <td>
-                      <span class="badge badge-secondary badge-outline badge-sm gap-1">
+                      <span class="badge gap-1 badge-outline badge-sm badge-secondary">
                         <Icon name="database" class="h-3 w-3" />
                         {task.event_type}
                       </span>
-                      <div class="text-base-content/70 mt-1 font-mono text-xs">
+                      <div class="mt-1 font-mono text-xs text-base-content/70">
                         {task.table_name}
                       </div>
                     </td>
@@ -327,7 +327,7 @@ export class ConditionsPage extends AtomElement {
                       <div class="flex flex-wrap items-center justify-end gap-1">
                         <div class="flex items-center gap-1">
                           <input
-                            class="input input-bordered input-xs w-20"
+                            class="input-bordered input w-20 input-xs"
                             placeholder="Record ID"
                             value={this.testRecordId}
                             onInput={(e: Event) =>
@@ -337,7 +337,7 @@ export class ConditionsPage extends AtomElement {
                             }
                           />
                           <button
-                            class="btn btn-accent btn-xs gap-1 rounded-full"
+                            class="btn gap-1 rounded-full btn-accent btn-xs"
                             title="Run one audit against the given record (or the latest one)"
                             yukino-sentry-ev="conditions-test-run"
                             yukino-sentry-msg={task.name}
@@ -349,7 +349,7 @@ export class ConditionsPage extends AtomElement {
                           </button>
                         </div>
                         <button
-                          class="btn btn-ghost btn-xs rounded-full"
+                          class="btn rounded-full btn-ghost btn-xs"
                           yukino-sentry-ev="conditions-edit-open"
                           yukino-sentry-msg={task.name}
                           yukino-sentry-task-id={String(task.id)}
@@ -369,7 +369,7 @@ export class ConditionsPage extends AtomElement {
                         </button>
                         <button
                           aria-label={`Delete ${task.name}`}
-                          class="btn btn-ghost btn-xs text-error rounded-full"
+                          class="btn rounded-full btn-ghost text-error btn-xs"
                           yukino-sentry-ev="conditions-delete"
                           yukino-sentry-msg={task.name}
                           yukino-sentry-task-id={String(task.id)}
@@ -385,7 +385,7 @@ export class ConditionsPage extends AtomElement {
                   <tr>
                     <td
                       colspan={5}
-                      class="text-base-content/50 py-10 text-center text-sm"
+                      class="py-10 text-center text-sm text-base-content/50"
                     >
                       No condition tasks yet
                     </td>

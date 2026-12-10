@@ -72,7 +72,7 @@ export class RecordsPage extends AtomElement {
           subtitle="Insert a row to trigger the enabled condition-task audits"
           actions={
             <button
-              class="btn btn-ghost btn-sm gap-1 rounded-full"
+              class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="records-refresh"
               yukino-sentry-msg="Refresh risk records"
               onClick={() => this.loadData()}
@@ -84,17 +84,17 @@ export class RecordsPage extends AtomElement {
         />
 
         <div class="grid grid-cols-1 gap-4 xl:grid-cols-5">
-          <div class="card bg-base-100 ring-base-300/60 h-fit ring-1 xl:col-span-2">
+          <div class="card h-fit bg-base-100 ring-1 ring-base-300/60 xl:col-span-2">
             <div class="card-body gap-3 p-5">
               <div class="flex items-center gap-2 text-sm font-semibold">
-                <Icon name="shield-alert" class="text-error h-4 w-4" />
+                <Icon name="shield-alert" class="h-4 w-4 text-error" />
                 Insert record
               </div>
 
               <div class="flex flex-wrap gap-1.5">
                 {samples.map((s, idx) => (
                   <button
-                    class="btn btn-outline btn-xs rounded-full"
+                    class="btn rounded-full btn-outline btn-xs"
                     yukino-sentry-ev="records-insert-sample"
                     yukino-sentry-msg={s.title}
                     yukino-sentry-sample={String(idx + 1)}
@@ -107,11 +107,11 @@ export class RecordsPage extends AtomElement {
               </div>
 
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Title</span>
                 </div>
                 <input
-                  class="input input-sm w-full"
+                  class="input w-full input-sm"
                   value={this.recordTitle}
                   onInput={(e: Event) =>
                     (this.recordTitle = (e.target as HTMLInputElement).value)
@@ -119,7 +119,7 @@ export class RecordsPage extends AtomElement {
                 />
               </label>
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Content</span>
                 </div>
                 <textarea
@@ -134,11 +134,11 @@ export class RecordsPage extends AtomElement {
                 </textarea>
               </label>
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Source</span>
                 </div>
                 <input
-                  class="input input-sm w-full"
+                  class="input w-full input-sm"
                   value={this.source}
                   onInput={(e: Event) =>
                     (this.source = (e.target as HTMLInputElement).value)
@@ -146,7 +146,7 @@ export class RecordsPage extends AtomElement {
                 />
               </label>
               <button
-                class={`btn btn-primary btn-sm rounded-full ${this.submitting ? "loading" : ""}`}
+                class={`btn rounded-full btn-primary btn-sm ${this.submitting ? "loading" : ""}`}
                 yukino-sentry-ev="records-insert"
                 yukino-sentry-msg="Insert risk record and trigger condition tasks"
                 yukino-sentry-source={this.source}
@@ -159,18 +159,18 @@ export class RecordsPage extends AtomElement {
             </div>
           </div>
 
-          <div class="card bg-base-100 ring-base-300/60 ring-1 xl:col-span-3">
+          <div class="card bg-base-100 ring-1 ring-base-300/60 xl:col-span-3">
             <div class="card-body p-5">
               <div class="mb-1 flex items-center gap-2 text-sm font-semibold">
-                <Icon name="database" class="text-primary h-4 w-4" />
+                <Icon name="database" class="h-4 w-4 text-primary" />
                 Recent inserts ({items.length})
               </div>
               <div class="flex flex-col gap-2">
                 {items.map((r) => (
-                  <div class="border-base-300 bg-base-100 rounded-xl border p-3">
+                  <div class="rounded-xl border border-base-300 bg-base-100 p-3">
                     <div class="flex items-center justify-between gap-2">
                       <div class="flex items-center gap-2 text-sm font-medium">
-                        <span class="text-base-content/40 font-mono text-xs">
+                        <span class="font-mono text-xs text-base-content/40">
                           #{r.id}
                         </span>
                         <span>{r.title || "Untitled"}</span>
@@ -178,17 +178,17 @@ export class RecordsPage extends AtomElement {
                           {r.source}
                         </span>
                       </div>
-                      <span class="text-base-content/50 text-[11px]">
+                      <span class="text-[11px] text-base-content/50">
                         {formatTime(r.created_at)}
                       </span>
                     </div>
-                    <pre class="bg-base-200/70 text-base-content/80 mt-2 max-h-24 overflow-auto rounded-lg p-2 font-mono text-[11px] break-all whitespace-pre-wrap">
+                    <pre class="mt-2 max-h-24 overflow-auto rounded-lg bg-base-200/70 p-2 font-mono text-[11px] break-all whitespace-pre-wrap text-base-content/80">
                       {r.content}
                     </pre>
                   </div>
                 ))}
                 {items.length === 0 ? (
-                  <div class="text-base-content/50 py-10 text-center text-sm">
+                  <div class="py-10 text-center text-sm text-base-content/50">
                     No records yet
                   </div>
                 ) : null}

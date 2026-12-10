@@ -89,7 +89,7 @@ export class DashboardPage extends AtomElement {
         bg: "bg-primary/10",
       },
     ].map((card) => (
-      <div class="card bg-base-100 ring-base-300/60 ring-1 transition-none">
+      <div class="card bg-base-100 ring-1 ring-base-300/60 transition-none">
         <div class="card-body flex-row items-center gap-4 p-5">
           <span
             class={`flex h-11 w-11 items-center justify-center rounded-xl ${card.bg} ${card.cls}`}
@@ -98,7 +98,7 @@ export class DashboardPage extends AtomElement {
           </span>
           <div class="flex flex-col">
             <span class="text-2xl leading-7 font-bold">{card.value}</span>
-            <span class="text-base-content/60 text-xs">{card.label}</span>
+            <span class="text-xs text-base-content/60">{card.label}</span>
           </div>
         </div>
       </div>
@@ -121,7 +121,7 @@ export class DashboardPage extends AtomElement {
       <div class="min-w-0 overflow-x-auto">
         <table class="table">
           <thead>
-            <tr class="text-base-content/60 text-xs uppercase">
+            <tr class="text-xs text-base-content/60 uppercase">
               <th>ID</th>
               <th>Task</th>
               <th>Type</th>
@@ -134,22 +134,20 @@ export class DashboardPage extends AtomElement {
             {overview.recent_executions.map((exec) => (
               <tr class="hover">
                 <td class="font-mono text-xs">#{exec.id}</td>
-                <td class="max-w-[220px] truncate font-medium">
-                  {exec.task_name}
-                </td>
+                <td class="max-w-55 truncate font-medium">{exec.task_name}</td>
                 <td>
                   <TaskTypeBadge type={exec.task_type} />
                 </td>
                 <td>
                   <StatusBadge status={exec.status} />
                 </td>
-                <td class="text-base-content/60 text-xs">
+                <td class="text-xs text-base-content/60">
                   {formatTime(exec.fire_at)}
                 </td>
                 <td class="text-right">
                   <a
                     href={`/executions/${exec.id}`}
-                    class="btn btn-ghost btn-xs rounded-full"
+                    class="btn rounded-full btn-ghost btn-xs"
                     yukino-sentry-ev="dashboard-execution-open"
                     yukino-sentry-msg={exec.task_name}
                     yukino-sentry-execution-id={String(exec.id)}
@@ -170,29 +168,29 @@ export class DashboardPage extends AtomElement {
     const overview = store.get(overviewAtom);
     const nodes = overview?.nodes;
     return (
-      <div class="card bg-base-100 ring-base-300/60 ring-1 transition-none">
+      <div class="card bg-base-100 ring-1 ring-base-300/60 transition-none">
         <div class="card-body p-5">
           <div class="mb-1 flex items-center gap-2 text-sm font-semibold">
-            <Icon name="server" class="text-primary h-4 w-4" />
+            <Icon name="server" class="h-4 w-4 text-primary" />
             Cluster nodes
           </div>
           <div class="mt-3 flex flex-col gap-2">
             {(nodes?.nodes ?? []).map((n) => (
-              <div class="bg-base-200/70 flex items-center justify-between rounded-lg px-3 py-2 text-xs">
+              <div class="flex items-center justify-between rounded-lg bg-base-200/70 px-3 py-2 text-xs">
                 <span class="flex items-center gap-2 font-mono">
                   <span
                     class={`h-2 w-2 rounded-full ${n.alive ? "bg-success" : "bg-error"}`}
                   ></span>
                   {n.node_id}
                   {n.self ? (
-                    <span class="badge badge-primary badge-xs">self</span>
+                    <span class="badge badge-xs badge-primary">self</span>
                   ) : null}
                 </span>
                 <span class="text-base-content/50">weight {n.weight}</span>
               </div>
             ))}
             {nodes?.nodes?.length === 0 || !nodes ? (
-              <div class="text-base-content/50 text-xs">
+              <div class="text-xs text-base-content/50">
                 No node information
               </div>
             ) : null}
@@ -200,12 +198,12 @@ export class DashboardPage extends AtomElement {
           {nodes?.roles ? (
             <div class="mt-3 grid grid-cols-2 gap-2 text-[11px]">
               {Object.entries(nodes.roles).map(([role, owner]) => (
-                <div class="border-base-300 rounded-lg border px-2.5 py-2">
-                  <div class="text-base-content/70 font-semibold">
+                <div class="rounded-lg border border-base-300 px-2.5 py-2">
+                  <div class="font-semibold text-base-content/70">
                     {role.split(":").pop()}
                   </div>
                   <div
-                    class="text-base-content/50 truncate font-mono"
+                    class="truncate font-mono text-base-content/50"
                     title={owner}
                   >
                     {owner}
@@ -228,7 +226,7 @@ export class DashboardPage extends AtomElement {
           subtitle={overview ? `Current node ${overview.node}` : undefined}
           actions={
             <button
-              class="btn btn-sm btn-ghost gap-1 rounded-full"
+              class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="dashboard-refresh"
               yukino-sentry-msg="Refresh dashboard"
               onClick={() => this.loadData()}
@@ -244,16 +242,16 @@ export class DashboardPage extends AtomElement {
         </div>
 
         <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
-          <div class="card bg-base-100 ring-base-300/60 min-w-0 ring-1 xl:col-span-2">
+          <div class="card min-w-0 bg-base-100 ring-1 ring-base-300/60 xl:col-span-2">
             <div class="card-body min-w-0 p-5">
               <div class="mb-2 flex items-center justify-between">
                 <div class="flex items-center gap-2 text-sm font-semibold">
-                  <Icon name="history" class="text-primary h-4 w-4" />
+                  <Icon name="history" class="h-4 w-4 text-primary" />
                   Recent executions
                 </div>
                 <a
                   href="/executions"
-                  class="btn btn-ghost btn-xs rounded-full"
+                  class="btn rounded-full btn-ghost btn-xs"
                   yukino-sentry-ev="dashboard-all-records"
                   yukino-sentry-msg="Open all executions"
                 >
@@ -267,10 +265,10 @@ export class DashboardPage extends AtomElement {
 
           <div class="flex flex-col gap-4">
             {this.nodeCard()}
-            <div class="card bg-base-100 ring-base-300/60 ring-1 transition-none">
+            <div class="card bg-base-100 ring-1 ring-base-300/60 transition-none">
               <div class="card-body p-5">
                 <div class="mb-2 flex items-center gap-2 text-sm font-semibold">
-                  <Icon name="clock" class="text-primary h-4 w-4" />
+                  <Icon name="clock" class="h-4 w-4 text-primary" />
                   Today
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -280,9 +278,9 @@ export class DashboardPage extends AtomElement {
                           (s) => (overview.today_status_counts?.[s] ?? 0) > 0,
                         )
                         .map((s) => (
-                          <div class="bg-base-200/70 rounded-lg px-3 py-1.5 text-xs">
+                          <div class="rounded-lg bg-base-200/70 px-3 py-1.5 text-xs">
                             <span class="font-semibold">{statusLabel[s]}</span>
-                            <span class="text-base-content/60 ml-1.5 font-mono">
+                            <span class="ml-1.5 font-mono text-base-content/60">
                               {overview.today_status_counts?.[s]}
                             </span>
                           </div>
@@ -291,12 +289,12 @@ export class DashboardPage extends AtomElement {
                   {overview &&
                   Object.keys(overview.today_status_counts ?? {}).length ===
                     0 ? (
-                    <span class="text-base-content/50 text-xs">
+                    <span class="text-xs text-base-content/50">
                       No executions today
                     </span>
                   ) : null}
                 </div>
-                <div class="text-base-content/50 mt-3 text-[11px]">
+                <div class="mt-3 text-[11px] text-base-content/50">
                   Updated {relativeTime(new Date().toISOString())}
                 </div>
               </div>

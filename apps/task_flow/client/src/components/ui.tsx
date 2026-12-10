@@ -35,7 +35,7 @@ export function StatusBadge(props: { status: Execution["status"] }) {
     icon: "clock" as IconName,
   };
   return (
-    <span class={`badge badge-sm gap-1 ${meta.cls}`}>
+    <span class={`badge gap-1 badge-sm ${meta.cls}`}>
       <Icon
         name={meta.icon}
         class={`h-3 w-3 ${meta.spin ? "animate-spin" : ""}`}
@@ -67,7 +67,7 @@ export function PageHeader(props: {
   return (
     <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-base-content text-3xl font-semibold tracking-tight">
+        <h1 class="text-3xl font-semibold tracking-tight text-base-content">
           {props.title}
         </h1>
       </div>
@@ -82,7 +82,7 @@ export function EmptyState(props: {
   hint?: string;
 }): JSX.Element {
   return (
-    <div class="text-base-content/50 flex flex-col items-center justify-center gap-3 py-16">
+    <div class="flex flex-col items-center justify-center gap-3 py-16 text-base-content/50">
       <Icon name={props.icon} class="h-10 w-10" />
       <div class="text-sm font-medium">{props.title}</div>
     </div>
@@ -91,8 +91,8 @@ export function EmptyState(props: {
 
 export function LoadingRow(): JSX.Element {
   return (
-    <div class="text-base-content/50 flex items-center justify-center gap-2 py-12">
-      <span class="loading loading-spinner loading-sm"></span>
+    <div class="flex items-center justify-center gap-2 py-12 text-base-content/50">
+      <span class="loading loading-sm loading-spinner"></span>
       <span class="text-sm">Loading...</span>
     </div>
   );

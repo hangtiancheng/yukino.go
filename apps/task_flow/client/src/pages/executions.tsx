@@ -76,7 +76,7 @@ export class ExecutionsPage extends AtomElement {
           subtitle="History of every task run and its report"
           actions={
             <button
-              class="btn btn-ghost btn-sm gap-1 rounded-full"
+              class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="executions-refresh"
               yukino-sentry-msg="Refresh executions"
               onClick={() => this.loadData()}
@@ -89,7 +89,7 @@ export class ExecutionsPage extends AtomElement {
 
         <div class="mb-4 flex flex-wrap items-center gap-2">
           <select
-            class="select select-bordered select-sm"
+            class="select-bordered select select-sm"
             yukino-sentry-ev="executions-filter-type"
             yukino-sentry-msg="Filter executions by task type"
             onChange={(e: Event) =>
@@ -105,7 +105,7 @@ export class ExecutionsPage extends AtomElement {
             ))}
           </select>
           <select
-            class="select select-bordered select-sm"
+            class="select-bordered select select-sm"
             yukino-sentry-ev="executions-filter-status"
             yukino-sentry-msg="Filter executions by status"
             onChange={(e: Event) =>
@@ -120,16 +120,16 @@ export class ExecutionsPage extends AtomElement {
               </option>
             ))}
           </select>
-          <span class="text-base-content/50 ml-auto text-xs">
+          <span class="ml-auto text-xs text-base-content/50">
             {page.total} total
           </span>
         </div>
 
-        <div class="card bg-base-100 ring-base-300/60 ring-1">
+        <div class="card bg-base-100 ring-1 ring-base-300/60">
           <div class="overflow-x-auto">
             <table class="table">
               <thead>
-                <tr class="text-base-content/60 text-xs uppercase">
+                <tr class="text-xs text-base-content/60 uppercase">
                   <th>ID</th>
                   <th>Task</th>
                   <th>Type</th>
@@ -144,12 +144,12 @@ export class ExecutionsPage extends AtomElement {
                 {page.items.map((exec) => (
                   <tr class="hover">
                     <td class="font-mono text-xs">#{exec.id}</td>
-                    <td class="min-w-[180px]">
-                      <div class="max-w-[240px] truncate font-medium">
+                    <td class="min-w-45">
+                      <div class="max-w-60 truncate font-medium">
                         {exec.task_name}
                       </div>
                       <div
-                        class="text-base-content/50 mt-0.5 max-w-[240px] truncate font-mono text-[11px]"
+                        class="mt-0.5 max-w-60 truncate font-mono text-[11px] text-base-content/50"
                         title={exec.fire_key}
                       >
                         {exec.fire_key}
@@ -161,13 +161,13 @@ export class ExecutionsPage extends AtomElement {
                     <td>
                       <StatusBadge status={exec.status} />
                     </td>
-                    <td class="text-base-content/70 text-xs">
+                    <td class="text-xs text-base-content/70">
                       {formatTime(exec.fire_at)}
                     </td>
-                    <td class="text-base-content/70 text-xs">
+                    <td class="text-xs text-base-content/70">
                       {formatDuration(exec.started_at, exec.finished_at)}
                     </td>
-                    <td class="text-base-content/70 text-xs">
+                    <td class="text-xs text-base-content/70">
                       {exec.tool_calls} calls /{" "}
                       {(
                         exec.tokens_prompt + exec.tokens_output
@@ -176,7 +176,7 @@ export class ExecutionsPage extends AtomElement {
                     <td class="text-right">
                       <a
                         href={`/executions/${exec.id}`}
-                        class="btn btn-ghost btn-xs gap-1 rounded-full"
+                        class="btn gap-1 rounded-full btn-ghost btn-xs"
                         yukino-sentry-ev="execution-open"
                         yukino-sentry-msg={exec.task_name}
                         yukino-sentry-execution-id={String(exec.id)}
@@ -191,7 +191,7 @@ export class ExecutionsPage extends AtomElement {
                   <tr>
                     <td
                       colspan={8}
-                      class="text-base-content/50 py-12 text-center text-sm"
+                      class="py-12 text-center text-sm text-base-content/50"
                     >
                       No executions match the filter
                     </td>
@@ -201,9 +201,9 @@ export class ExecutionsPage extends AtomElement {
             </table>
           </div>
 
-          <div class="border-base-300 flex items-center justify-between border-t px-4 py-2.5">
+          <div class="flex items-center justify-between border-t border-base-300 px-4 py-2.5">
             <button
-              class="btn btn-ghost btn-xs rounded-full"
+              class="btn rounded-full btn-ghost btn-xs"
               disabled={filter.page <= 1}
               yukino-sentry-ev="executions-prev-page"
               yukino-sentry-msg="Previous page"
@@ -212,11 +212,11 @@ export class ExecutionsPage extends AtomElement {
               <Icon name="chevron-left" class="h-3 w-3" />
               Previous
             </button>
-            <span class="text-base-content/60 text-xs">
+            <span class="text-xs text-base-content/60">
               {filter.page} / {totalPages}
             </span>
             <button
-              class="btn btn-ghost btn-xs rounded-full"
+              class="btn rounded-full btn-ghost btn-xs"
               disabled={filter.page >= totalPages}
               yukino-sentry-ev="executions-next-page"
               yukino-sentry-msg="Next page"

@@ -143,9 +143,9 @@ export class ScheduledPage extends AtomElement {
     const form = this.form;
     if (!form) return null;
     return (
-      <div class="bg-base-content/20 fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-sm">
+      <div class="fixed inset-0 z-40 flex items-center justify-center bg-base-content/20 p-4 backdrop-blur-sm">
         <div
-          class="card bg-base-100 max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto shadow-xl"
+          class="card max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto bg-base-100 shadow-xl"
           role="dialog"
           aria-modal="true"
           aria-label="Task editor"
@@ -157,7 +157,7 @@ export class ScheduledPage extends AtomElement {
               </h3>
               <button
                 aria-label="Close task editor"
-                class="btn btn-circle btn-ghost btn-sm rounded-full"
+                class="btn btn-circle rounded-full btn-ghost btn-sm"
                 onClick={() => this.closeForm()}
               >
                 <Icon name="x-circle" class="h-4 w-4" />
@@ -166,11 +166,11 @@ export class ScheduledPage extends AtomElement {
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Task name</span>
                 </div>
                 <input
-                  class="input input-sm w-full"
+                  class="input w-full input-sm"
                   value={form.name}
                   onInput={(e: Event) =>
                     this.patch({ name: (e.target as HTMLInputElement).value })
@@ -179,11 +179,11 @@ export class ScheduledPage extends AtomElement {
                 />
               </label>
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Timezone</span>
                 </div>
                 <input
-                  class="input input-sm w-full"
+                  class="input w-full input-sm"
                   value={form.timezone}
                   onInput={(e: Event) =>
                     this.patch({
@@ -196,11 +196,11 @@ export class ScheduledPage extends AtomElement {
             </div>
 
             <label class="flex flex-col gap-1.5">
-              <div class="text-base-content/70 text-xs">
+              <div class="text-xs text-base-content/70">
                 <span class="text-xs">Cron expression</span>
               </div>
               <input
-                class="input input-sm w-full font-mono"
+                class="input w-full font-mono input-sm"
                 value={form.cron_expr}
                 onInput={(e: Event) =>
                   this.patch({
@@ -212,11 +212,11 @@ export class ScheduledPage extends AtomElement {
             </label>
 
             <label class="flex flex-col gap-1.5">
-              <div class="text-base-content/70 text-xs">
+              <div class="text-xs text-base-content/70">
                 <span class="text-xs">Description</span>
               </div>
               <input
-                class="input input-sm w-full"
+                class="input w-full input-sm"
                 value={form.description}
                 onInput={(e: Event) =>
                   this.patch({
@@ -227,7 +227,7 @@ export class ScheduledPage extends AtomElement {
             </label>
 
             <label class="flex flex-col gap-1.5">
-              <div class="text-base-content/70 text-xs">
+              <div class="text-xs text-base-content/70">
                 <span class="text-xs">Prompt</span>
               </div>
               <textarea
@@ -244,11 +244,11 @@ export class ScheduledPage extends AtomElement {
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label class="flex flex-col gap-1.5">
-                <div class="text-base-content/70 text-xs">
+                <div class="text-xs text-base-content/70">
                   <span class="text-xs">Model</span>
                 </div>
                 <input
-                  class="input input-sm w-full"
+                  class="input w-full input-sm"
                   value={form.model}
                   onInput={(e: Event) =>
                     this.patch({ model: (e.target as HTMLInputElement).value })
@@ -271,9 +271,9 @@ export class ScheduledPage extends AtomElement {
               </label>
             </div>
 
-            <div class="card-actions mt-2 justify-end">
+            <div class="mt-2 card-actions justify-end">
               <button
-                class="btn btn-ghost btn-sm rounded-full"
+                class="btn rounded-full btn-ghost btn-sm"
                 yukino-sentry-ev="scheduled-form-cancel"
                 yukino-sentry-msg="Cancel scheduled task form"
                 onClick={() => this.closeForm()}
@@ -281,7 +281,7 @@ export class ScheduledPage extends AtomElement {
                 Cancel
               </button>
               <button
-                class={`btn btn-primary btn-sm rounded-full ${this.busy ? "loading" : ""}`}
+                class={`btn rounded-full btn-primary btn-sm ${this.busy ? "loading" : ""}`}
                 yukino-sentry-ev="scheduled-form-submit"
                 yukino-sentry-msg={
                   form.id === null
@@ -311,7 +311,7 @@ export class ScheduledPage extends AtomElement {
           subtitle="Tasks that fire on a cron schedule and produce a report"
           actions={
             <button
-              class="btn btn-primary btn-sm gap-1 rounded-full"
+              class="btn gap-1 rounded-full btn-primary btn-sm"
               yukino-sentry-ev="scheduled-create-open"
               yukino-sentry-msg="Open new scheduled task form"
               onClick={() => this.openCreate()}
@@ -322,11 +322,11 @@ export class ScheduledPage extends AtomElement {
           }
         />
 
-        <div class="card bg-base-100 ring-base-300/60 ring-1">
+        <div class="card bg-base-100 ring-1 ring-base-300/60">
           <div class="overflow-x-auto">
             <table class="table">
               <thead>
-                <tr class="text-base-content/60 text-xs uppercase">
+                <tr class="text-xs text-base-content/60 uppercase">
                   <th>ID</th>
                   <th>Task</th>
                   <th>Cron</th>
@@ -340,26 +340,26 @@ export class ScheduledPage extends AtomElement {
                 {tasks.map((task) => (
                   <tr class="hover align-top">
                     <td class="font-mono text-xs">#{task.id}</td>
-                    <td class="min-w-[200px]">
+                    <td class="min-w-50">
                       <div class="font-medium">{task.name}</div>
-                      <div class="text-base-content/50 mt-0.5 max-w-[280px] truncate text-xs">
+                      <div class="mt-0.5 max-w-70 truncate text-xs text-base-content/50">
                         {task.description || ""}
                       </div>
                     </td>
                     <td>
-                      <code class="bg-base-200 rounded px-1.5 py-0.5 text-xs">
+                      <code class="rounded bg-base-200 px-1.5 py-0.5 text-xs">
                         {task.cron_expr}
                       </code>
-                      <div class="text-base-content/50 mt-0.5 text-[11px]">
+                      <div class="mt-0.5 text-[11px] text-base-content/50">
                         {task.timezone}
                       </div>
                     </td>
-                    <td class="text-base-content/70 text-xs">
+                    <td class="text-xs text-base-content/70">
                       {task.next_fire_hint
                         ? formatTime(task.next_fire_hint)
                         : "-"}
                     </td>
-                    <td class="text-base-content/70 text-xs">
+                    <td class="text-xs text-base-content/70">
                       {task.last_fire_at ? formatTime(task.last_fire_at) : "-"}
                     </td>
                     <td>
@@ -378,7 +378,7 @@ export class ScheduledPage extends AtomElement {
                     <td>
                       <div class="flex justify-end gap-1">
                         <button
-                          class="btn btn-primary btn-xs gap-1 rounded-full"
+                          class="btn gap-1 rounded-full btn-primary btn-xs"
                           yukino-sentry-ev="scheduled-run"
                           yukino-sentry-msg={task.name}
                           yukino-sentry-task-id={String(task.id)}
@@ -388,7 +388,7 @@ export class ScheduledPage extends AtomElement {
                           Run Now
                         </button>
                         <button
-                          class="btn btn-ghost btn-xs rounded-full"
+                          class="btn rounded-full btn-ghost btn-xs"
                           yukino-sentry-ev="scheduled-edit-open"
                           yukino-sentry-msg={task.name}
                           yukino-sentry-task-id={String(task.id)}
@@ -398,7 +398,7 @@ export class ScheduledPage extends AtomElement {
                         </button>
                         <button
                           aria-label={`Delete ${task.name}`}
-                          class="btn btn-ghost btn-xs text-error rounded-full"
+                          class="btn rounded-full btn-ghost text-error btn-xs"
                           yukino-sentry-ev="scheduled-delete"
                           yukino-sentry-msg={task.name}
                           yukino-sentry-task-id={String(task.id)}
@@ -414,7 +414,7 @@ export class ScheduledPage extends AtomElement {
                   <tr>
                     <td
                       colspan={7}
-                      class="text-base-content/50 py-10 text-center text-sm"
+                      class="py-10 text-center text-sm text-base-content/50"
                     >
                       No scheduled tasks yet - create one from the top-right
                       button

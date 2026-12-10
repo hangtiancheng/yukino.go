@@ -86,20 +86,20 @@ export class MonitorPage extends LightDomElement {
       .map(([k, v]) => (
         <div class="flex items-center justify-between py-1 text-xs">
           <span class="text-base-content/50">{k}</span>
-          <span class="text-base-content/90 font-mono">{String(v)}</span>
+          <span class="font-mono text-base-content/90">{String(v)}</span>
         </div>
       ));
   }
 
   private cacheCard() {
     return (
-      <div class="card bg-base-100 ring-base-300/60 ring-1">
+      <div class="card bg-base-100 ring-1 ring-base-300/60">
         <div class="card-body p-5">
           <div class="mb-1 flex items-center gap-2 text-sm font-semibold">
-            <Icon name="list-checks" class="text-primary h-4 w-4" />
+            <Icon name="list-checks" class="h-4 w-4 text-primary" />
             Report Cache
           </div>
-          <div class="divide-base-200 mt-2 divide-y">
+          <div class="mt-2 divide-y divide-base-200">
             {this.kvRows(this.cache, ["name"])}
           </div>
         </div>
@@ -116,11 +116,11 @@ export class MonitorPage extends LightDomElement {
           ? "badge-info"
           : "badge-ghost";
     return (
-      <div class="card bg-base-100 ring-base-300/60 ring-1">
+      <div class="card bg-base-100 ring-1 ring-base-300/60">
         <div class="card-body p-5">
           <div class="mb-1 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 text-sm font-semibold">
-              <Icon name="scroll-text" class="text-primary h-4 w-4" />
+              <Icon name="scroll-text" class="h-4 w-4 text-primary" />
               Local decision ledger
             </div>
             {c ? (
@@ -136,8 +136,8 @@ export class MonitorPage extends LightDomElement {
               ["Applied", c?.applied_entries],
               ["KV keys", c?.state_machine_keys],
             ].map(([label, val]) => (
-              <div class="bg-base-200/70 rounded-lg px-2.5 py-2">
-                <div class="text-base-content/50 text-[10px] tracking-wide uppercase">
+              <div class="rounded-lg bg-base-200/70 px-2.5 py-2">
+                <div class="text-[10px] tracking-wide text-base-content/50 uppercase">
                   {label}
                 </div>
                 <div class="font-mono text-sm font-semibold">{val ?? "-"}</div>
@@ -146,8 +146,8 @@ export class MonitorPage extends LightDomElement {
           </div>
           <div class="mt-3 flex flex-col gap-1.5">
             {(c?.recent_entries ?? []).slice(0, 6).map((e) => (
-              <div class="border-base-300 flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px]">
-                <span class="text-base-content/50 font-mono">
+              <div class="flex items-center justify-between rounded-lg border border-base-300 px-2.5 py-1.5 text-[11px]">
+                <span class="font-mono text-base-content/50">
                   #{e.index} t{e.term}
                 </span>
                 <span
@@ -156,13 +156,13 @@ export class MonitorPage extends LightDomElement {
                 >
                   {e.key}
                 </span>
-                <span class="text-base-content/80 shrink-0 font-mono font-medium">
+                <span class="shrink-0 font-mono font-medium text-base-content/80">
                   {e.value}
                 </span>
               </div>
             ))}
             {(c?.recent_entries ?? []).length === 0 ? (
-              <div class="text-base-content/50 py-2 text-center text-[11px]">
+              <div class="py-2 text-center text-[11px] text-base-content/50">
                 No committed entries yet
               </div>
             ) : null}
@@ -176,11 +176,11 @@ export class MonitorPage extends LightDomElement {
     const m = this.mirror;
     const items = Object.entries(m?.items ?? {});
     return (
-      <div class="card bg-base-100 ring-base-300/60 ring-1">
+      <div class="card bg-base-100 ring-1 ring-base-300/60">
         <div class="card-body p-5">
           <div class="mb-1 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 text-sm font-semibold">
-              <Icon name="refresh-cw" class="text-primary h-4 w-4" />
+              <Icon name="refresh-cw" class="h-4 w-4 text-primary" />
               Status Mirror
             </div>
             <span class="badge badge-ghost badge-sm">
@@ -194,22 +194,22 @@ export class MonitorPage extends LightDomElement {
                 parsed = JSON.parse(raw);
               } catch {}
               return (
-                <div class="bg-base-200/70 flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px]">
-                  <span class="text-base-content/50 font-mono">exec #{id}</span>
+                <div class="flex items-center justify-between rounded-lg bg-base-200/70 px-2.5 py-1.5 text-[11px]">
+                  <span class="font-mono text-base-content/50">exec #{id}</span>
                   <span
                     class="min-w-0 flex-1 truncate px-2 font-mono"
                     title={parsed.fire_key}
                   >
                     {parsed.fire_key}
                   </span>
-                  <span class="text-base-content/80 shrink-0 font-semibold">
+                  <span class="shrink-0 font-semibold text-base-content/80">
                     {parsed.status ?? raw}
                   </span>
                 </div>
               );
             })}
             {items.length === 0 ? (
-              <div class="text-base-content/50 py-2 text-center text-[11px]">
+              <div class="py-2 text-center text-[11px] text-base-content/50">
                 Mirror is empty
               </div>
             ) : null}
@@ -222,15 +222,15 @@ export class MonitorPage extends LightDomElement {
   private journalCard() {
     const e = this.journalEntry;
     return (
-      <div class="card bg-base-100 ring-base-300/60 ring-1">
+      <div class="card bg-base-100 ring-1 ring-base-300/60">
         <div class="card-body p-5">
           <div class="mb-1 flex items-center gap-2 text-sm font-semibold">
-            <Icon name="file-text" class="text-primary h-4 w-4" />
+            <Icon name="file-text" class="h-4 w-4 text-primary" />
             Audit Journal
           </div>
           <div class="mt-3 flex items-center gap-2">
             <input
-              class="input input-bordered input-sm flex-1 font-mono"
+              class="input-bordered input flex-1 font-mono input-sm"
               placeholder="cond:1:risk_records:4:1791254848"
               value={this.journalKey}
               onInput={(ev: Event) =>
@@ -241,7 +241,7 @@ export class MonitorPage extends LightDomElement {
               }}
             />
             <button
-              class={`btn btn-primary btn-sm rounded-full ${this.journalBusy ? "loading" : ""}`}
+              class={`btn rounded-full btn-primary btn-sm ${this.journalBusy ? "loading" : ""}`}
               yukino-sentry-ev="monitor-journal-lookup"
               yukino-sentry-msg="Look up fire key in the audit journal"
               onClick={() => this.lookupJournal()}
@@ -250,12 +250,12 @@ export class MonitorPage extends LightDomElement {
             </button>
           </div>
           {this.journalError ? (
-            <div class="alert alert-warning mt-2 py-2 text-xs">
+            <div class="mt-2 alert py-2 text-xs alert-warning">
               {this.journalError}
             </div>
           ) : null}
           {e ? (
-            <div class="divide-base-200 border-base-300 mt-3 divide-y rounded-lg border px-3">
+            <div class="mt-3 divide-y divide-base-200 rounded-lg border border-base-300 px-3">
               {this.kvRows(e as unknown as Record<string, unknown>)}
             </div>
           ) : null}
@@ -277,7 +277,7 @@ export class MonitorPage extends LightDomElement {
           subtitle="Node membership, scheduler stats and subsystem health"
           actions={
             <button
-              class="btn btn-ghost btn-sm gap-1 rounded-full"
+              class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="monitor-refresh"
               yukino-sentry-msg="Refresh cluster monitor"
               onClick={() => this.loadAll()}
@@ -289,26 +289,26 @@ export class MonitorPage extends LightDomElement {
         />
 
         {this.loadError ? (
-          <div class="alert alert-error mb-4">{this.loadError}</div>
+          <div class="mb-4 alert alert-error">{this.loadError}</div>
         ) : null}
 
         <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <div class="card bg-base-100 ring-base-300/60 ring-1">
+          <div class="card bg-base-100 ring-1 ring-base-300/60">
             <div class="card-body p-5">
               <div class="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <Icon name="server" class="text-primary h-4 w-4" />
+                <Icon name="server" class="h-4 w-4 text-primary" />
                 Nodes &amp; Singleton Roles
               </div>
               <div class="flex flex-col gap-2">
                 {(this.nodes?.nodes ?? []).map((n) => (
-                  <div class="bg-base-200/70 flex items-center justify-between rounded-lg px-3 py-2 text-xs">
+                  <div class="flex items-center justify-between rounded-lg bg-base-200/70 px-3 py-2 text-xs">
                     <span class="flex items-center gap-2 font-mono">
                       <span
                         class={`h-2 w-2 rounded-full ${n.alive ? "bg-success" : "bg-error"}`}
                       ></span>
                       {n.node_id}
                       {n.self ? (
-                        <span class="badge badge-primary badge-xs">self</span>
+                        <span class="badge badge-xs badge-primary">self</span>
                       ) : null}
                     </span>
                     <span class="text-base-content/50">weight {n.weight}</span>
@@ -318,9 +318,9 @@ export class MonitorPage extends LightDomElement {
               {this.nodes?.roles ? (
                 <div class="mt-3 flex flex-col gap-2">
                   {Object.entries(this.nodes.roles).map(([role, owner]) => (
-                    <div class="border-base-300 flex items-center justify-between rounded-lg border px-3 py-2 text-xs">
+                    <div class="flex items-center justify-between rounded-lg border border-base-300 px-3 py-2 text-xs">
                       <span class="font-semibold">{role}</span>
-                      <span class="text-base-content/60 font-mono">
+                      <span class="font-mono text-base-content/60">
                         {owner}
                       </span>
                     </div>
@@ -328,27 +328,27 @@ export class MonitorPage extends LightDomElement {
                 </div>
               ) : null}
               {this.nodes?.ring_error ? (
-                <div class="alert alert-warning mt-3 text-xs">
+                <div class="mt-3 alert text-xs alert-warning">
                   {this.nodes.ring_error}
                 </div>
               ) : null}
             </div>
           </div>
 
-          <div class="card bg-base-100 ring-base-300/60 ring-1">
+          <div class="card bg-base-100 ring-1 ring-base-300/60">
             <div class="card-body p-5">
               <div class="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <Icon name="activity" class="text-primary h-4 w-4" />
+                <Icon name="activity" class="h-4 w-4 text-primary" />
                 Scheduler Stats
               </div>
-              <div class="divide-base-200 divide-y">
+              <div class="divide-y divide-base-200">
                 <div class="flex items-center justify-between py-1 text-xs">
                   <span class="text-base-content/50">
                     Today's status breakdown
                   </span>
                   <span class="flex flex-wrap justify-end gap-1.5">
                     {Object.entries(todayCounts).map(([s, c]) => (
-                      <span class="bg-base-200 rounded px-1.5 py-0.5 font-mono">
+                      <span class="rounded bg-base-200 px-1.5 py-0.5 font-mono">
                         {s}:{c}
                       </span>
                     ))}
@@ -366,10 +366,10 @@ export class MonitorPage extends LightDomElement {
           {this.cacheCard()}
           {this.mirrorCard()}
           {this.journalCard()}
-          <div class="card bg-base-100 ring-base-300/60 ring-1 xl:col-span-2">
+          <div class="card bg-base-100 ring-1 ring-base-300/60 xl:col-span-2">
             <div class="card-body p-5">
               <div class="mb-3 flex items-center gap-2 text-sm font-semibold">
-                <Icon name="database" class="text-primary h-4 w-4" />
+                <Icon name="database" class="h-4 w-4 text-primary" />
                 Database synchronization
               </div>
               <div class="grid gap-4 sm:grid-cols-4">
@@ -385,13 +385,13 @@ export class MonitorPage extends LightDomElement {
                   ],
                 ].map(([label, value]) => (
                   <div>
-                    <p class="text-base-content/60 text-xs">{label}</p>
+                    <p class="text-xs text-base-content/60">{label}</p>
                     <p class="mt-1 text-2xl font-semibold">{value ?? "-"}</p>
                   </div>
                 ))}
               </div>
               {this.storage?.mysql_replicas.map((replica) => (
-                <div class="border-base-300 mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
+                <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-base-300 pt-3 text-sm">
                   <span>{String(replica.address)}</span>
                   <span
                     class={`badge badge-sm ${replica.healthy ? "badge-success" : "badge-warning"}`}
@@ -406,30 +406,30 @@ export class MonitorPage extends LightDomElement {
             </div>
           </div>
 
-          <div class="card bg-base-100 ring-base-300/60 ring-1 xl:col-span-2">
+          <div class="card bg-base-100 ring-1 ring-base-300/60 xl:col-span-2">
             <div class="card-body p-5">
               <div class="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <Icon name="mail-warning" class="text-error h-4 w-4" />
+                <Icon name="mail-warning" class="h-4 w-4 text-error" />
                 Dead Letters ({this.deadTotal})
               </div>
               <div class="flex flex-col gap-2">
                 {this.deadLetters.map((dl) => (
-                  <div class="border-error/30 bg-error/5 rounded-lg border p-2.5 text-xs">
+                  <div class="rounded-lg border border-error/30 bg-error/5 p-2.5 text-xs">
                     <div class="flex items-center justify-between">
                       <span class="font-mono font-semibold">{dl.topic}</span>
                       <span class="text-base-content/50">
                         {formatTime(dl.created_at)}
                       </span>
                     </div>
-                    <div class="text-base-content/60 mt-1 truncate font-mono">
+                    <div class="mt-1 truncate font-mono text-base-content/60">
                       {dl.val}
                     </div>
-                    <div class="text-base-content/50 mt-1">{dl.reason}</div>
+                    <div class="mt-1 text-base-content/50">{dl.reason}</div>
                   </div>
                 ))}
                 {this.deadLetters.length === 0 ? (
-                  <div class="text-base-content/50 flex items-center gap-2 py-6 text-xs">
-                    <Icon name="check-circle" class="text-success h-4 w-4" />
+                  <div class="flex items-center gap-2 py-6 text-xs text-base-content/50">
+                    <Icon name="check-circle" class="h-4 w-4 text-success" />
                     No dead letters
                   </div>
                 ) : null}

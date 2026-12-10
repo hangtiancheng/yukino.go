@@ -89,10 +89,10 @@ export class AppShell extends LightDomElement {
     {
       fallback: {
         render: () => (
-          <div class="text-base-content/50 flex flex-col items-center gap-3 py-24">
+          <div class="flex flex-col items-center gap-3 py-24 text-base-content/50">
             <Icon name="alert-triangle" class="h-10 w-10" />
             <div>Page not found</div>
-            <a href="/" class="btn btn-sm btn-primary rounded-full">
+            <a href="/" class="btn rounded-full btn-primary btn-sm">
               Back to dashboard
             </a>
           </div>
@@ -160,7 +160,7 @@ export class AppShell extends LightDomElement {
             : "text-base-content/70 hover:bg-base-200 hover:text-base-content"
         }`}
       >
-        <Icon name={item.icon} class="h-[18px] w-[18px]" />
+        <Icon name={item.icon} class="h-4.5 w-4.5" />
         <span class="hidden whitespace-nowrap sm:inline">{item.label}</span>
       </a>
     );
@@ -195,16 +195,16 @@ export class AppShell extends LightDomElement {
 
   render() {
     return (
-      <div class="bg-base-100 flex min-h-screen flex-col lg:flex-row">
+      <div class="flex min-h-screen flex-col bg-base-100 lg:flex-row">
         <a
           href="#main-content"
-          class="focus:bg-base-100 sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:p-3"
+          class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-base-100 focus:p-3"
         >
           Skip to content
         </a>
-        <aside class="border-base-300/50 bg-base-200 sticky top-0 z-20 flex w-full shrink-0 flex-col border-b px-3 py-3 lg:h-screen lg:w-64 lg:border-r lg:border-b-0 lg:py-7">
+        <aside class="sticky top-0 z-20 flex w-full shrink-0 flex-col border-b border-base-300/50 bg-base-200 px-3 py-3 lg:h-screen lg:w-64 lg:border-r lg:border-b-0 lg:py-7">
           <a href="/" class="mb-3 flex items-center gap-3 px-3 lg:mb-8">
-            <span class="text-base-content border-base-300 bg-base-100 flex h-9 w-9 items-center justify-center rounded-lg border">
+            <span class="flex h-9 w-9 items-center justify-center rounded-lg border border-base-300 bg-base-100 text-base-content">
               <Icon name="zap" class="h-5 w-5" />
             </span>
             <span class="flex flex-col leading-tight">
@@ -229,9 +229,9 @@ export class AppShell extends LightDomElement {
 
         {this.toastNode()}
         {this.authenticationRequired ? (
-          <div class="bg-base-content/20 fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-content/20 p-4 backdrop-blur-sm">
             <form
-              class="bg-base-100 w-full max-w-sm rounded-xl p-6 shadow-xl"
+              class="w-full max-w-sm rounded-xl bg-base-100 p-6 shadow-xl"
               role="dialog"
               aria-modal="true"
               aria-labelledby="auth-title"
@@ -270,12 +270,12 @@ export class AppShell extends LightDomElement {
                 }}
               />
               {this.authError ? (
-                <p role="alert" class="text-error mb-3 text-sm">
+                <p role="alert" class="mb-3 text-sm text-error">
                   {this.authError}
                 </p>
               ) : null}
               <button
-                class="btn btn-primary w-full rounded-full"
+                class="btn w-full rounded-full btn-primary"
                 disabled={this.authenticating}
                 type="submit"
               >
