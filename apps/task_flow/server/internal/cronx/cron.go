@@ -14,11 +14,8 @@ type Schedule struct {
 
 func Parse(expr string) (*Schedule, error) {
 	parser := schedcron.NewCronParser()
-	if !parser.IsValidCronExpr(expr) {
-		if _, err := parser.NextAfter(expr, time.Now()); err != nil {
-			return nil, fmt.Errorf("cron expr %q: %w", expr, err)
-		}
-		return nil, fmt.Errorf("cron expr %q is invalid", expr)
+	if _, err := parser.NextAfter(expr, time.Now()); err != nil {
+		return nil, fmt.Errorf("cron expr %q: %w", expr, err)
 	}
 	return &Schedule{expr: expr, parser: parser}, nil
 }

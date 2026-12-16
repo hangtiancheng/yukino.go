@@ -288,7 +288,7 @@ func (a *Agent) upload(ctx context.Context, path, tier string) error {
 // identifier builds the name-size-mtime token used to detect changes, matching
 // the original agent's scheme.
 func identifier(st os.FileInfo) string {
-	return fmt.Sprintf("%s-%d-%d", st.Name(), st.Size(), st.ModTime().Unix())
+	return fmt.Sprintf("%s-%d-%d", st.Name(), st.Size(), st.ModTime().UnixNano())
 }
 
 // scanFiles lists the regular files directly inside dir, creating it if needed.
@@ -302,7 +302,7 @@ func scanFiles(dir string) ([]string, error) {
 	}
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() {
+		if !e.Type().IsRegular() {
 			continue
 		}
 		out = append(out, filepath.Join(dir, e.Name()))

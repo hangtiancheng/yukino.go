@@ -22,8 +22,11 @@ type Worker struct {
 	task         taskService
 	confProvider confProvider
 	pool         pool.WorkerPool
-	executor     *executor.Worker
-	lockService  *redis.Client
+	executor     interface {
+		Start(context.Context)
+		Work(context.Context, string) error
+	}
+	lockService *redis.Client
 }
 
 func NewWorker(executor *executor.Worker, task *TaskService, lockService *redis.Client, confProvider *conf.TriggerAppConfProvider) *Worker {
@@ -70,11 +73,14 @@ func (w *Worker) Work(ctx context.Context, minuteBucketKey string, ack func()) e
 	defer notifier.Close()
 
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := w.handleBatch(workCtx, minuteBucketKey, startTime, minTime(startTime.Add(gap), endTime)); err != nil {
-			notifier.Put(err)
-		}
-	})
+	submitBatch := func(start time.Time) {
+		wg.Go(func() {
+			if err := w.handleBatch(workCtx, minuteBucketKey, start, minTime(start.Add(gap), endTime)); err != nil {
+				notifier.Put(err)
+			}
+		})
+	}
+	submitBatch(startTime)
 
 loop:
 	for {
@@ -96,13 +102,7 @@ loop:
 			break loop
 		}
 
-		batchStart := startTime
-		batchEnd := minTime(batchStart.Add(gap), endTime)
-		wg.Go(func() {
-			if err := w.handleBatch(workCtx, minuteBucketKey, batchStart, batchEnd); err != nil {
-				notifier.Put(err)
-			}
-		})
+		submitBatch(startTime)
 	}
 
 	wg.Wait()
@@ -139,16 +139,26 @@ func (w *Worker) handleBatch(ctx context.Context, key string, start, end time.Ti
 		return err
 	}
 
+	// Do not acknowledge the slice or cancel its context while jobs are queued.
+	var jobs sync.WaitGroup
+	var once sync.Once
+	var firstErr error
 	for _, task := range tasks {
+		jobs.Add(1)
 		if err := w.pool.Submit(func() {
+			defer jobs.Done()
 			if err := w.executor.Work(ctx, utils.UnionTimerIDUnix(task.TimerID, task.RunTimer.UnixMilli())); err != nil {
+				once.Do(func() { firstErr = err })
 				log.ErrorContextf(ctx, "executor work failed, err: %v", err)
 			}
 		}); err != nil {
+			jobs.Done()
+			jobs.Wait()
 			return err
 		}
 	}
-	return nil
+	jobs.Wait()
+	return firstErr
 }
 
 func getStartMinute(slice string) (time.Time, error) {

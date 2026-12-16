@@ -12,7 +12,6 @@ import (
 	timer_dao "github.com/hangtiancheng/yukino.go/apps/scheduled_task/internal/dao/timer"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/internal/log"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/cron"
-	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/pool"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/redis"
 )
 
@@ -23,13 +22,11 @@ type Worker struct {
 	cronParser        *cron.CronParser
 	lockService       *redis.Client
 	appConfigProvider *common_conf.MigratorAppConfProvider
-	pool              pool.WorkerPool
 }
 
 func NewWorker(timerDAO *timer_dao.TimerDAO, taskDAO *task_dao.TaskDAO, taskCache *task_dao.TaskCache, lockService *redis.Client,
 	cronParser *cron.CronParser, appConfigProvider *common_conf.MigratorAppConfProvider) *Worker {
 	return &Worker{
-		pool:              pool.NewGoWorkerPool(appConfigProvider.Get().WorkersNum),
 		timerDAO:          timerDAO,
 		taskDAO:           taskDAO,
 		taskCache:         taskCache,
@@ -106,22 +103,16 @@ func (w *Worker) migrate(ctx context.Context, start, end time.Time) error {
 		return err
 	}
 
-	for i, timer := range timers {
-		nexts, err := w.cronParser.NextsBetween(timer.Cron, start, end)
+	for _, timer := range timers {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		nexts, err := w.cronParser.NextsInWindow(timer.Cron, start, end)
 		if err != nil {
 			return fmt.Errorf("parse timer %d cron: %w", timer.ID, err)
 		}
 		if err := w.timerDAO.BatchCreateRecords(ctx, timer.BatchTasksFromTimer(nexts)); err != nil {
 			return fmt.Errorf("create records for timer %d: %w", timer.ID, err)
-		}
-		if i < len(timers)-1 {
-			timer := time.NewTimer(5 * time.Second)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
-			}
 		}
 	}
 

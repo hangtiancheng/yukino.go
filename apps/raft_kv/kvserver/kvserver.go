@@ -144,7 +144,7 @@ type KVServer struct {
 
 // NewKVServer creates the state machine for node me and starts the apply
 // loop. Initial state is restored from the persister's snapshot, if any.
-func NewKVServer(me, maxRaftState int, rf *raft.Raft, persister *raft.Persister, applyChan chan raft.ApplyMsg, logger *slog.Logger) *KVServer {
+func NewKVServer(me, maxRaftState int, rf *raft.Raft, persister *raft.Persister, applyChan chan raft.ApplyMsg, logger *slog.Logger) (*KVServer, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -161,13 +161,11 @@ func NewKVServer(me, maxRaftState int, rf *raft.Raft, persister *raft.Persister,
 	}
 	if snapshot := persister.ReadSnapshot(); len(snapshot) > 0 {
 		if err := kv.installSnapshotData(snapshot); err != nil {
-			// A corrupt snapshot is fatal in principle; starting empty
-			// would silently lose data, so surface it loudly.
-			kv.logger.Error("failed to restore snapshot at startup", "err", err)
+			return nil, fmt.Errorf("restore KV snapshot: %w", err)
 		}
 	}
 	kv.applyWG.Go(kv.readRaftApplyCommandLoop)
-	return kv
+	return kv, nil
 }
 
 // Stop terminates the apply loop and waits for it to exit, so no trailing
@@ -300,12 +298,21 @@ func (kv *KVServer) readRaftApplyCommandLoop() {
 		default:
 		}
 		select {
-		case msg := <-kv.applyChan:
-			if msg.CommandValid {
-				kv.getCommandFromRaft(msg)
+		case msg, ok := <-kv.applyChan:
+			if !ok {
+				return
 			}
-			if msg.SnapshotValid {
-				kv.getSnapshotFromRaft(msg)
+			var err error
+			switch {
+			case msg.CommandValid:
+				err = kv.getCommandFromRaft(msg)
+			case msg.SnapshotValid:
+				err = kv.getSnapshotFromRaft(msg)
+			}
+			if err != nil {
+				kv.logger.Error("stopping after state machine apply failure", "err", err)
+				kv.rf.Kill()
+				return
 			}
 		case <-kv.done:
 			return
@@ -316,11 +323,10 @@ func (kv *KVServer) readRaftApplyCommandLoop() {
 // getCommandFromRaft executes one committed command against the state
 // machine, checks whether a snapshot is due and wakes the RPC handler
 // waiting for this log index.
-func (kv *KVServer) getCommandFromRaft(msg raft.ApplyMsg) {
+func (kv *KVServer) getCommandFromRaft(msg raft.ApplyMsg) error {
 	op, err := decodeOp(msg.Command)
 	if err != nil {
-		kv.logger.Error("dropping undecodable command", "index", msg.CommandIndex, "err", err)
-		return
+		return fmt.Errorf("apply command at index %d: %w", msg.CommandIndex, err)
 	}
 	kv.logger.Debug("applying committed command", "index", msg.CommandIndex,
 		"op", op.Operation, "key", op.Key, "clientId", op.ClientId, "requestId", op.RequestId)
@@ -331,7 +337,7 @@ func (kv *KVServer) getCommandFromRaft(msg raft.ApplyMsg) {
 	if stale {
 		// Already covered by an installed snapshot; this message was
 		// queued before the snapshot landed.
-		return
+		return nil
 	}
 
 	if !kv.ifRequestDuplicate(op.ClientId, op.RequestId) {
@@ -343,27 +349,28 @@ func (kv *KVServer) getCommandFromRaft(msg raft.ApplyMsg) {
 		case OpGet:
 			// The committed entry acts as a read barrier for the waiting RPC.
 		default:
-			kv.logger.Warn("unknown operation in committed log", "op", op.Operation)
+			return fmt.Errorf("unknown committed operation %q", op.Operation)
 		}
 	}
 	if kv.maxRaftState != -1 {
 		kv.ifNeedToSendSnapShotCommand(msg.CommandIndex)
 	}
 	kv.sendMessageToWaitChan(op, msg.CommandIndex)
+	return nil
 }
 
 // getSnapshotFromRaft installs a snapshot received from the leader.
-func (kv *KVServer) getSnapshotFromRaft(msg raft.ApplyMsg) {
+func (kv *KVServer) getSnapshotFromRaft(msg raft.ApplyMsg) error {
 	if !kv.rf.CondInstallSnapshot(msg.SnapshotTerm, msg.SnapshotIndex, msg.Snapshot) {
-		return
+		return nil
 	}
 	if err := kv.installSnapshotData(msg.Snapshot); err != nil {
-		kv.logger.Error("failed to install snapshot from leader", "err", err)
-		return
+		return err
 	}
 	kv.mu.Lock()
 	kv.lastSnapShotRaftLogIndex = max(kv.lastSnapShotRaftLogIndex, msg.SnapshotIndex)
 	kv.mu.Unlock()
+	return nil
 }
 
 // installSnapshotData replaces the state machine with the snapshot

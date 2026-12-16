@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -55,5 +56,34 @@ func TestConfigValidateDefaults(t *testing.T) {
 	}
 	if err := (&Config{}).Validate(); err == nil {
 		t.Fatal("expected error for missing server_url")
+	}
+}
+
+func TestScanAndIdentify(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data")
+	if err := os.WriteFile(path, []byte("one"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	files, err := scanFiles(dir)
+	if err != nil || len(files) != 1 || files[0] != path {
+		t.Fatalf("scan %v: %v", files, err)
+	}
+	id := func(ns int64) string {
+		at := time.Unix(1700000000, ns)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return identifier(st)
+	}
+	if id(0) == id(500000000) {
+		t.Fatal("missed subsecond change")
 	}
 }

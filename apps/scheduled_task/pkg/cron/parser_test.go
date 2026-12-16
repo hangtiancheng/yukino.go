@@ -205,3 +205,21 @@ func TestNextNeverMatchingExprBounded(t *testing.T) {
 		t.Fatal("NextAfter did not terminate for a never-matching cron expression")
 	}
 }
+
+func TestMigrationWindows(t *testing.T) {
+	p := NewCronParser()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 2; i++ {
+		end := start.Add(time.Hour)
+		fires, err := p.NextsInWindow("0 * * * *", start, end)
+		if err != nil || len(fires) != 1 || !fires[0].Equal(start) {
+			t.Fatalf("fires %v, err %v", fires, err)
+		}
+		start = end
+	}
+	for _, expr := range []string{"TZ=UTC", "CRON_TZ=UTC", "0 0 31 2 *"} {
+		if p.IsValidCronExpr(expr) {
+			t.Errorf("accepted %s", expr)
+		}
+	}
+}

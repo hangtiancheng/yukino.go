@@ -16,7 +16,6 @@ import (
 	timer_dao "github.com/hangtiancheng/yukino.go/apps/scheduled_task/internal/dao/timer"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/internal/log"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/cron"
-	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/mysql"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/redis"
 )
 
@@ -126,7 +125,7 @@ func (t *TimerService) EnableTimer(ctx context.Context, app string, id uint) err
 		}
 
 		tasks := timer.BatchTasksFromTimer(executeTimes)
-		if err := dao.BatchCreateRecords(ctx, tasks); err != nil && !mysql.IsDuplicateEntryErr(err) {
+		if err := dao.BatchCreateRecords(ctx, tasks); err != nil {
 			return err
 		}
 

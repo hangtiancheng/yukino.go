@@ -121,7 +121,7 @@ func (t *TimerDAO) BatchCreateRecords(ctx context.Context, tasks []*po.Task) err
 			return errors.New("nil task")
 		}
 	}
-	return t.client.DB.Model(&po.Task{}).WithContext(ctx).CreateInBatches(tasks, len(tasks)).Error
+	return t.client.DB.Model(&po.Task{}).WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(tasks, 500).Error
 }
 
 func (t *TimerDAO) DoWithLock(ctx context.Context, id uint, do func(ctx context.Context, dao *TimerDAO, timer *po.Timer) error) error {

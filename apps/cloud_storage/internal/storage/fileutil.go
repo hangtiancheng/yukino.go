@@ -138,7 +138,7 @@ func ScanFiles(dir string) ([]string, error) {
 	}
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() {
+		if !e.Type().IsRegular() {
 			continue
 		}
 		out = append(out, filepath.Join(dir, e.Name()))

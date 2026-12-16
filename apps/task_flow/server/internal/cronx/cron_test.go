@@ -8,7 +8,7 @@ import (
 var loc = time.FixedZone("CST", 8*3600)
 
 func TestParseErrors(t *testing.T) {
-	bad := []string{
+	bad := []string{"TZ=UTC", "CRON_TZ=UTC", "0 0 31 2 *",
 		"", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *",
 		"* * * 13 *", "* * * * 7", "* * * * 8", "a * * * *",
 		"*/0 * * * *", "5-1 * * * *",

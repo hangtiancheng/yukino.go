@@ -85,8 +85,13 @@ func NewNode(cfg NodeConfig) (*Node, error) {
 		closePeers()
 		return nil, err
 	}
-	kv := NewKVServer(cfg.ID, cfg.MaxRaftState, rf, persister, applyChan, logger)
+	kv, err := NewKVServer(cfg.ID, cfg.MaxRaftState, rf, persister, applyChan, logger)
 
+	if err != nil {
+		rf.Kill()
+		closePeers()
+		return nil, err
+	}
 	rpcServer := rpc.NewServer()
 	rpcServer.Register(raft.ServiceName, rf.Service())
 	rpcServer.Register(ServiceName, kv)
