@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 type fixService struct{}
@@ -145,5 +147,72 @@ func TestInvokeAsyncStatic(t *testing.T) {
 	}
 	if reply.Value != 5 {
 		t.Fatalf("reply = %+v", reply)
+	}
+}
+
+func (*fixService) ProtoEcho(_ context.Context, in *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+	return in, nil
+}
+
+func (*fixService) ProtoCopy(in, out *wrapperspb.StringValue) error {
+	out.Value = in.Value
+	return nil
+}
+
+func TestUnaryProtoReplies(t *testing.T) {
+	addr, s := startFixServer(t)
+	defer s.Stop()
+	c, err := Dial(addr, WithDialCodec(CodecProto))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, method := range []string{"ProtoEcho", "ProtoCopy"} {
+		var out wrapperspb.StringValue
+		if err := c.Invoke(t.Context(), "Fix", method, wrapperspb.String("hello"), &out); err != nil || out.Value != "hello" {
+			t.Errorf("%s = %q, %v", method, out.Value, err)
+		}
+	}
+}
+
+func TestStreamDispatchFailure(t *testing.T) {
+	addr, s := startFixServer(t)
+	defer s.Stop()
+	c, err := Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	stream, err := c.NewStream(ctx, "Fix", "Missing", &streamRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Recv(&streamChunk{}); err == nil || !strings.Contains(err.Error(), "method not found") {
+		t.Fatalf("Recv = %v", err)
+	}
+}
+
+func TestInvokeAsyncCancellationAfterSend(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis.Close()
+	c, err := Dial(lis.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f, err := c.InvokeAsync(ctx, "Fix", "Echo", &streamRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := f.WaitWithTimeout(time.Second); err != context.Canceled {
+		t.Fatalf("future error = %v", err)
 	}
 }

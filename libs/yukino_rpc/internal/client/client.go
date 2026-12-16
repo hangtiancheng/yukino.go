@@ -2,6 +2,7 @@ package client
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/codec"
@@ -20,7 +21,8 @@ type Client struct {
 	codecType codec.Type
 	breaker   sync.Map
 
-	pools sync.Map
+	closed atomic.Bool
+	pools  sync.Map
 }
 
 func NewClient(reg *registry.Registry, opts ...ClientOption) (*Client, error) {
@@ -32,7 +34,6 @@ func NewClient(reg *registry.Registry, opts ...ClientOption) (*Client, error) {
 	c := &Client{
 		reg:       reg,
 		lb:        &load_balance.RoundRobin{},
-		limiter:   limiter.NewTokenBucket(10000),
 		timeout:   5 * time.Second,
 		codec:     cc,
 		codecType: codec.JSON,
@@ -42,10 +43,12 @@ func NewClient(reg *registry.Registry, opts ...ClientOption) (*Client, error) {
 			return nil, err
 		}
 	}
+	c.limiter = limiter.NewTokenBucket(10000)
 	return c, nil
 }
 
 func (c *Client) Close() {
+	c.closed.Store(true)
 	c.limiter.Stop()
 	c.pools.Range(func(key, value any) bool {
 		pool := value.(*transport.ConnectionPool)

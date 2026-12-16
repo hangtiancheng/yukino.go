@@ -220,6 +220,10 @@ func buildConditionFilter(conditions []condition) bson.M {
 	}
 
 	if len(andClauses) > 0 {
+		// Keep any explicit $and in its own branch instead of overwriting it.
+		if _, exists := filter["$and"]; exists {
+			return bson.M{"$and": append(andClauses, filter)}
+		}
 		filter["$and"] = andClauses
 	}
 	return filter

@@ -177,22 +177,13 @@ func (ws *WSConn) OnPong(fn func(data []byte)) {
 
 func (ws *WSConn) Listen() {
 	for {
-		opcode, payload, err := ws.readMessage()
+		opcode, payload, err := ws.readMessage(true)
 		if err != nil {
 			ws.handleError(err)
 			return
 		}
 
 		switch opcode {
-		case PingMessage:
-			if ws.onPing != nil {
-				ws.onPing(payload)
-			}
-			_ = ws.writeFrame(PongMessage, payload)
-		case PongMessage:
-			if ws.onPong != nil {
-				ws.onPong(payload)
-			}
 		case CloseMessage:
 			code, text := parseClosePayload(payload)
 			_ = ws.writeCloseFrame(code)
@@ -213,32 +204,25 @@ func (ws *WSConn) ReadMessage() (messageType int, data []byte, err error) {
 	ws.readMu.Lock()
 	defer ws.readMu.Unlock()
 
-	for {
-		opcode, payload, err := ws.readMessage()
-		if err != nil {
-			ws.handleError(err)
-			return 0, nil, err
-		}
+	opcode, payload, err := ws.readMessage(false)
+	if err != nil {
+		ws.handleError(err)
+		return 0, nil, err
+	}
 
-		switch opcode {
-		case PingMessage:
-			_ = ws.writeFrame(PongMessage, payload)
-			continue
-		case PongMessage:
-			continue
-		case CloseMessage:
-			code, text := parseClosePayload(payload)
-			_ = ws.writeCloseFrame(code)
-			ws.once.Do(func() { close(ws.closed) })
-			if ws.onClose != nil {
-				ws.onClose(code, text)
-			}
-			return 0, nil, ErrWSClosed
-		case TextMessage, BinaryMessage:
-			return opcode, payload, nil
-		default:
-			return 0, nil, ErrWSInvalidFrame
+	switch opcode {
+	case CloseMessage:
+		code, text := parseClosePayload(payload)
+		_ = ws.writeCloseFrame(code)
+		ws.once.Do(func() { close(ws.closed) })
+		if ws.onClose != nil {
+			ws.onClose(code, text)
 		}
+		return 0, nil, ErrWSClosed
+	case TextMessage, BinaryMessage:
+		return opcode, payload, nil
+	default:
+		return 0, nil, ErrWSInvalidFrame
 	}
 }
 
@@ -409,7 +393,7 @@ func (ws *WSConn) readFrame() (opcode int, fin bool, payload []byte, err error) 
 	return opcode, fin, payload, nil
 }
 
-func (ws *WSConn) readMessage() (opcode int, payload []byte, err error) {
+func (ws *WSConn) readMessage(callbacks bool) (opcode int, payload []byte, err error) {
 	var (
 		msgType int
 		buf     []byte
@@ -421,7 +405,18 @@ func (ws *WSConn) readMessage() (opcode int, payload []byte, err error) {
 		}
 
 		switch opcode {
-		case CloseMessage, PingMessage, PongMessage:
+		case PingMessage:
+			if callbacks && ws.onPing != nil {
+				ws.onPing(data)
+			}
+			if err := ws.WriteMessage(PongMessage, data); err != nil {
+				return 0, nil, err
+			}
+		case PongMessage:
+			if callbacks && ws.onPong != nil {
+				ws.onPong(data)
+			}
+		case CloseMessage:
 			return opcode, data, nil
 		case continuationFrame:
 			if msgType == 0 {

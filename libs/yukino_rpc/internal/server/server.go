@@ -34,7 +34,6 @@ func NewServer(opts ...ServerOption) (*Server, error) {
 
 	s := &Server{
 		services: make(map[string]any),
-		limiter:  limiter.NewTokenBucket(10000),
 		handler:  h,
 		conns:    make(map[*transport.TCPConnection]struct{}),
 		closing:  make(chan struct{}),
@@ -45,6 +44,7 @@ func NewServer(opts ...ServerOption) (*Server, error) {
 			return nil, err
 		}
 	}
+	s.limiter = limiter.NewTokenBucket(10000)
 	return s, nil
 }
 
@@ -86,16 +86,17 @@ func (s *Server) Handle(conn *transport.TCPConnection) {
 func (s *Server) Serve(lis net.Listener) error {
 	s.mu.Lock()
 	s.listener = lis
-	s.mu.Unlock()
 
 	select {
 	case <-s.closing:
+		s.mu.Unlock()
 		_ = lis.Close()
 		return nil
 	default:
 	}
 
 	s.serveWg.Add(1)
+	s.mu.Unlock()
 	defer s.serveWg.Done()
 
 	for {
@@ -105,7 +106,7 @@ func (s *Server) Serve(lis net.Listener) error {
 			case <-s.closing:
 				return nil
 			default:
-				continue
+				return err
 			}
 		}
 

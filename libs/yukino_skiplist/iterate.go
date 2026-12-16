@@ -165,18 +165,26 @@ func (s *SkipList[K, V]) Snapshot() []Entry[K, V] {
 // stable interface.
 func (s *SkipList[K, V]) String() string {
 	s.requireUsable()
+	// Formatting may call user-defined String methods that mutate the list.
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	length := s.length
+	levels := make([][]Entry[K, V], s.level)
+	for level := range levels {
+		for current := s.header.forward[level]; current != nil; current = current.forward[level] {
+			levels[level] = append(levels[level], Entry[K, V]{Key: current.key, Value: current.value})
+		}
+	}
+	s.mu.RUnlock()
 
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "SkipList(len=%d, level=%d, maxLevel=%d, probability=%.2f)\n",
-		s.length, s.level, s.maxLevel, s.probability)
+		length, len(levels), s.maxLevel, s.probability)
 
-	labelWidth := len(strconv.Itoa(max(s.level-1, 0)))
-	for level := s.level - 1; level >= 0; level-- {
+	labelWidth := len(strconv.Itoa(max(len(levels)-1, 0)))
+	for level := len(levels) - 1; level >= 0; level-- {
 		fmt.Fprintf(&builder, "L%0*d |", labelWidth, level)
-		for current := s.header.forward[level]; current != nil; current = current.forward[level] {
-			fmt.Fprintf(&builder, " %v:%v ->", current.key, current.value)
+		for _, entry := range levels[level] {
+			fmt.Fprintf(&builder, " %v:%v ->", entry.Key, entry.Value)
 		}
 		builder.WriteString(" nil\n")
 	}

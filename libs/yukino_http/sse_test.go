@@ -165,6 +165,11 @@ func TestSSEHeartbeatConcurrency(t *testing.T) {
 				time.Sleep(3 * time.Millisecond)
 			}
 		})
+		wg.Go(func() {
+			for range 10 {
+				sse.Flush()
+			}
+		})
 		wg.Wait()
 	})
 
@@ -197,5 +202,15 @@ func TestSSEClosed(t *testing.T) {
 
 	if !strings.Contains(rec.Body.String(), "data: ok\n\n") {
 		t.Fatalf("body = %q", rec.Body.String())
+	}
+}
+
+func TestSSELineEndings(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sse := newContext(rec, httptest.NewRequest("GET", "/", nil)).SSE()
+	sse.Data("a\rb\r\nc")
+	sse.Comment("x\ry")
+	if got, want := rec.Body.String(), "data: a\ndata: b\ndata: c\n\n: x\n: y\n\n"; got != want {
+		t.Fatalf("stream = %q, want %q", got, want)
 	}
 }

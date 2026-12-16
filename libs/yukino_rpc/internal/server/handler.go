@@ -70,14 +70,10 @@ func (h *Handler) Process(conn *transport.TCPConnection, msg *protocol.Message, 
 		return
 	}
 
-	var body []byte
-	if result != nil {
-		var marshalErr error
-		body, marshalErr = reqCodec.Marshal(result)
-		if marshalErr != nil {
-			h.writeError(conn, msg.Header.RequestID, marshalErr.Error())
-			return
-		}
+	body, err := reqCodec.Marshal(result)
+	if err != nil {
+		h.writeError(conn, msg.Header.RequestID, err.Error())
+		return
 	}
 
 	resp := &protocol.Message{
@@ -145,10 +141,8 @@ func (h *Handler) invoke(ctx context.Context, conn *transport.TCPConnection, req
 		if errVal := results[1].Interface(); errVal != nil {
 			return nil, false, errVal.(error)
 		}
-		if results[0].IsNil() {
-			return nil, false, nil
-		}
-		return results[0].Elem().Interface(), false, nil
+		// Keep the declared pointer type, including for a typed nil reply.
+		return results[0].Interface(), false, nil
 	}
 
 	if numIn == 2 && numOut == 1 && methodType.Out(0).Implements(errorType) {
@@ -174,7 +168,10 @@ func (h *Handler) invoke(ctx context.Context, conn *transport.TCPConnection, req
 				codec:     cc,
 				ctx:       ctx,
 			}
-			args := []reflect.Value{req, reflect.ValueOf(ss).Convert(secondParam)}
+			if !reflect.TypeOf(ss).AssignableTo(secondParam) {
+				return nil, false, fmt.Errorf("unsupported stream type: %s", secondParam)
+			}
+			args := []reflect.Value{req, reflect.ValueOf(ss)}
 			run := func() {
 				results, err := safeCall(method, args)
 				if err == nil {
@@ -207,7 +204,7 @@ func (h *Handler) invoke(ctx context.Context, conn *transport.TCPConnection, req
 			if errVal := results[0].Interface(); errVal != nil {
 				return nil, false, errVal.(error)
 			}
-			return reply.Elem().Interface(), false, nil
+			return reply.Interface(), false, nil
 		}
 	}
 

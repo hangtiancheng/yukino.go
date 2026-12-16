@@ -2,10 +2,7 @@
   "packageManager": "pnpm@12.10.1",
   "name": "yukino.go",
   "version": "0.0.3",
-  "description": "Yukino",
-  "keywords": [
-    "Yukino"
-  ],
+  "description": "Go infrastructure libraries, distributed components, deployable Go servers",
   "license": "MIT",
   "author": "https://github.com/hangtiancheng",
   "type": "module",

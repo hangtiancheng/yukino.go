@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -15,15 +16,22 @@ func (c *Client) getPool(addr string) *transport.ConnectionPool {
 
 	newPool := transport.NewConnectionPool(addr, 0, 1)
 	actual, _ := c.pools.LoadOrStore(addr, newPool)
-	return actual.(*transport.ConnectionPool)
+	pool := actual.(*transport.ConnectionPool)
+	if c.closed.Load() {
+		pool.Close()
+	}
+	return pool
 }
 
-func (c *Client) getAddr(service string) (string, error) {
+func (c *Client) getAddr(ctx context.Context, service string) (string, error) {
+	if c.closed.Load() {
+		return "", transport.ErrPoolClosed
+	}
 	if c.reg == nil {
 		return "", errors.New("registry not configured")
 	}
 
-	instances, err := c.reg.Discover(service)
+	instances, err := c.reg.DiscoverContext(ctx, service)
 	if err != nil {
 		return "", err
 	}

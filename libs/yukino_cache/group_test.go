@@ -455,3 +455,82 @@ func (p *fakePeer) Delete(group, key string) (bool, error) {
 }
 
 func (p *fakePeer) Close() error { return nil }
+
+func TestPeerSetOwnsBytes(t *testing.T) {
+	release := make(chan struct{})
+	got := make(chan string, 1)
+	peer := &fakePeer{setFunc: func(_ context.Context, _, _ string, value []byte) error {
+		<-release
+		received := string(value)
+		value[0] = 'P'
+		got <- received
+		return nil
+	}}
+	g := NewGroup(t.Name(), 1024, GetterFunc(nil), WithPeers(&fakePeerPicker{peer: peer, ok: true}))
+	defer g.Close()
+	input := []byte("data")
+	if err := g.Set(t.Context(), "key", input); err != nil {
+		t.Fatal(err)
+	}
+	input[0] = 'X'
+	close(release)
+	select {
+	case v := <-got:
+		if v != "data" {
+			t.Fatalf("peer received %q", v)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("peer write timed out")
+	}
+	v, err := g.Get(t.Context(), "key")
+	if err != nil || v.String() != "data" {
+		t.Fatalf("local value %q, %v", v, err)
+	}
+}
+
+func TestOldGroupClosePreservesReplacement(t *testing.T) {
+	old := NewGroup(t.Name(), 1024, GetterFunc(nil))
+	// DestroyGroup unregisters the old group before closing it.
+	groupsMu.Lock()
+	delete(groups, t.Name())
+	groupsMu.Unlock()
+	next := NewGroup(t.Name(), 1024, GetterFunc(nil))
+	defer next.Close()
+	old.Close()
+	if GetGroup(t.Name()) != next {
+		t.Fatal("replacement unregistered")
+	}
+}
+
+func TestLoadCannotUndoMutation(t *testing.T) {
+	for _, op := range []string{"set", "delete", "clear"} {
+		t.Run(op, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			g := NewGroup(t.Name(), 1024, GetterFunc(func(context.Context, string) ([]byte, error) {
+				close(started)
+				<-release
+				return []byte("stale"), nil
+			}))
+			defer g.Close()
+			done := make(chan error, 1)
+			go func() { _, err := g.Get(t.Context(), "key"); done <- err }()
+			<-started
+			switch op {
+			case "set":
+				g.Set(t.Context(), "key", []byte("new"))
+			case "delete":
+				g.Delete(t.Context(), "key")
+			case "clear":
+				g.Clear()
+			}
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			v, ok := g.mainCache.Get(t.Context(), "key")
+			if ok != (op == "set") || ok && v.String() != "new" {
+				t.Fatalf("cached %q, found=%v", v, ok)
+			}
+		})
+	}
+}

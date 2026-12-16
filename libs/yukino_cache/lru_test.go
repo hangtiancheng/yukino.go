@@ -295,3 +295,14 @@ func TestLRUStoreConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestMaxCapacityAndExpiration(t *testing.T) {
+	s := NewStore(StoreOptions{BucketCount: 1, CapPerBucket: 65535})
+	defer s.Close()
+	if err := s.SetWithExpiration("k", testValue("v"), time.Duration(1<<63-1)); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := s.Get("k"); !ok || v != testValue("v") {
+		t.Fatalf("get = %v, %v", v, ok)
+	}
+}

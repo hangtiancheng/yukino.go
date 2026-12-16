@@ -839,3 +839,22 @@ func checkInvariants[K, V any](t *testing.T, s *SkipList[K, V]) {
 		t.Fatalf("list level %d, tallest node %d", s.level, tallest)
 	}
 }
+
+type mutatingStringer func() string
+
+func (fn mutatingStringer) String() string { return fn() }
+
+func TestStringAllowsReentrantFormatting(t *testing.T) {
+	list := New[int, mutatingStringer](WithMaxLevel(1))
+	list.Set(1, func() string { list.Clear(); return "value" })
+	result := make(chan string, 1)
+	go func() { result <- list.String() }()
+	select {
+	case text := <-result:
+		if !strings.Contains(text, "1:value") || list.Len() != 0 {
+			t.Fatalf("unexpected snapshot %q", text)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("formatter deadlocked")
+	}
+}

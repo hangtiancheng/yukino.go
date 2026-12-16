@@ -418,6 +418,18 @@ func TestWebSocketFragmentedMessage(t *testing.T) {
 	if err := writeClientFrameRaw(ws.conn, TextMessage, false, true, []byte("hello ")); err != nil {
 		t.Fatal(err)
 	}
+	if err := ws.conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeClientFrame(ws.conn, PingMessage, []byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if op, data, err := readServerFrame(ws.br); err != nil || op != PongMessage || string(data) != "ping" {
+		t.Fatalf("pong = %d %q, %v", op, data, err)
+	}
+	if err := writeClientFrame(ws.conn, PongMessage, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := writeClientFrameRaw(ws.conn, 0, false, true, []byte("fragmented ")); err != nil {
 		t.Fatal(err)
 	}

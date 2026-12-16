@@ -24,6 +24,8 @@ func (c *Client) InvokeAsync(ctx context.Context, service string, method string,
 		defer timer.Stop()
 		select {
 		case <-future.DoneChan():
+		case <-ctx.Done():
+			future.Done(nil, ctx.Err())
 		case <-timer.C:
 			future.Done(nil, context.DeadlineExceeded)
 		}
@@ -51,26 +53,26 @@ func (c *Client) InvokeStream(ctx context.Context, service string, method string
 		return nil, errors.New("rate limit exceeded")
 	}
 
-	addr, err := c.getAddr(service)
+	acquireCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	addr, err := c.getAddr(acquireCtx, service)
 	if err != nil {
 		return nil, err
 	}
+	body, err := c.codec.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+
 	br := c.getBreaker(service, addr)
 
 	if !br.Allow() {
 		return nil, errors.New("circuit breaker open")
 	}
 
-	acquireCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	conn, err := c.getPool(addr).Acquire(acquireCtx)
-	cancel()
 	if err != nil {
 		br.RecordFailure()
-		return nil, err
-	}
-
-	body, err := c.codec.Marshal(args)
-	if err != nil {
 		return nil, err
 	}
 
@@ -120,26 +122,26 @@ func (c *Client) invokeAsync(ctx context.Context, service string, method string,
 		return nil, errors.New("rate limit exceeded")
 	}
 
-	addr, err := c.getAddr(service)
+	acquireCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	addr, err := c.getAddr(acquireCtx, service)
 	if err != nil {
 		return nil, err
 	}
+	body, err := c.codec.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+
 	br := c.getBreaker(service, addr)
 
 	if !br.Allow() {
 		return nil, errors.New("circuit breaker open")
 	}
 
-	acquireCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	conn, err := c.getPool(addr).Acquire(acquireCtx)
-	cancel()
 	if err != nil {
 		br.RecordFailure()
-		return nil, err
-	}
-
-	body, err := c.codec.Marshal(args)
-	if err != nil {
 		return nil, err
 	}
 

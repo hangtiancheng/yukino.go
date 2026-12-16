@@ -105,9 +105,10 @@ func (s *SkipList[K, V]) DumpFile(path string, format Format[K, V]) (err error) 
 		return fmt.Errorf("skiplist: creating temporary file in %s: %w", dir, err)
 	}
 	tempPath := temp.Name()
+	renamed := false
 	defer func() {
-		if err != nil {
-			// Best effort: the file may already be closed or renamed away.
+		if !renamed {
+			// Best effort: the file may already be closed.
 			_ = temp.Close()
 			_ = os.Remove(tempPath)
 		}
@@ -132,6 +133,7 @@ func (s *SkipList[K, V]) DumpFile(path string, format Format[K, V]) (err error) 
 	if err = os.Rename(tempPath, path); err != nil {
 		return fmt.Errorf("skiplist: replacing %s: %w", path, err)
 	}
+	renamed = true
 	return syncDir(dir)
 }
 

@@ -3,6 +3,7 @@ package yukino_cache
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -12,7 +13,7 @@ type ConsistentHashMap struct {
 	mu            sync.RWMutex
 	config        *ConHashConfig
 	keys          []int
-	hashMap       map[int]string
+	hashMap       map[int][]string
 	nodeHashes    map[string][]int
 	nodeCounts    map[string]*int64
 	totalRequests atomic.Int64
@@ -21,7 +22,7 @@ type ConsistentHashMap struct {
 func NewConsistentHash(opts ...ConHashOption) *ConsistentHashMap {
 	m := &ConsistentHashMap{
 		config:     DefaultConHashConfig,
-		hashMap:    make(map[int]string),
+		hashMap:    make(map[int][]string),
 		nodeHashes: make(map[string][]int),
 		nodeCounts: make(map[string]*int64),
 	}
@@ -91,7 +92,7 @@ func (m *ConsistentHashMap) Get(key string) string {
 		idx = 0
 	}
 
-	node := m.hashMap[m.keys[idx]]
+	node := m.hashMap[m.keys[idx]][0]
 	if counter, ok := m.nodeCounts[node]; ok {
 		atomic.AddInt64(counter, 1)
 	}
@@ -107,11 +108,17 @@ func (m *ConsistentHashMap) addNodeLocked(node string, replicas int) {
 	hashes := make([]int, 0, replicas)
 	for i := range replicas {
 		hash := int(m.config.HashFunc(fmt.Appendf(nil, "%s-%d", node, i)))
-		if _, taken := m.hashMap[hash]; taken {
+		// Tie-break deterministically, even when peers discover nodes in
+		// different orders. Keep the other owners for later removals.
+		owners := m.hashMap[hash]
+		pos, found := slices.BinarySearch(owners, node)
+		if found {
 			continue
 		}
-		m.keys = append(m.keys, hash)
-		m.hashMap[hash] = node
+		if len(owners) == 0 {
+			m.keys = append(m.keys, hash)
+		}
+		m.hashMap[hash] = slices.Insert(owners, pos, node)
 		hashes = append(hashes, hash)
 	}
 	m.nodeHashes[node] = hashes
@@ -128,8 +135,14 @@ func (m *ConsistentHashMap) removeNodeLocked(node string) error {
 
 	toRemove := make(map[int]struct{}, len(hashes))
 	for _, hash := range hashes {
-		delete(m.hashMap, hash)
-		toRemove[hash] = struct{}{}
+		owners := m.hashMap[hash]
+		if len(owners) == 1 {
+			delete(m.hashMap, hash)
+			toRemove[hash] = struct{}{}
+		} else {
+			pos, _ := slices.BinarySearch(owners, node)
+			m.hashMap[hash] = slices.Delete(owners, pos, pos+1)
+		}
 	}
 
 	kept := m.keys[:0]

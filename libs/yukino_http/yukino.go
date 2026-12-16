@@ -4,6 +4,7 @@ import (
 	"context"
 	"html/template"
 	"net/http"
+	"strings"
 )
 
 type Application struct {
@@ -96,9 +97,14 @@ func (app *Application) Static(relativePath string, root string) {
 }
 
 func (app *Application) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// Prefix matching must ignore empty segments just like trie lookup.
+	path := req.URL.Path
+	if strings.Contains(path, "//") {
+		path = "/" + strings.Join(splitPath(path, false), "/")
+	}
 	var middlewares []Middleware
 	for _, r := range app.routers {
-		if matchRouterPath(req.URL.Path, r.prefix) {
+		if matchRouterPath(path, r.prefix) {
 			middlewares = append(middlewares, r.middlewares...)
 		}
 	}

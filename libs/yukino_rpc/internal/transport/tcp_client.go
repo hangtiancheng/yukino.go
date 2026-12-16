@@ -26,7 +26,12 @@ type TCPClient struct {
 }
 
 func newTCPClient(addr string) (*TCPClient, error) {
-	rawConn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	return dialTCPClient(context.Background(), addr)
+}
+
+func dialTCPClient(ctx context.Context, addr string) (*TCPClient, error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -57,6 +62,7 @@ func (c *TCPClient) SendAsyncWithCodec(msg *protocol.Message, cc codec.Codec) (*
 	msg.Header.RequestID = seq
 
 	future := NewFutureWithCodec(cc)
+	future.release = func() { c.pending.Delete(seq) }
 	c.pending.Store(seq, future)
 
 	if c.closed.Load() == 1 {
@@ -88,6 +94,12 @@ func (c *TCPClient) readLoop() {
 
 		seq := msg.Header.RequestID
 
+		if msg.Header.StreamFlag != protocol.StreamNone {
+			if v, ok := c.pending.LoadAndDelete(seq); ok {
+				v.(*Future).Done(nil, errors.New("rpc: received stream for unary call"))
+				continue
+			}
+		}
 		switch msg.Header.StreamFlag {
 		case protocol.StreamData:
 			if val, ok := c.streams.Load(seq); ok {
@@ -104,6 +116,14 @@ func (c *TCPClient) readLoop() {
 		default:
 			val, ok := c.pending.LoadAndDelete(seq)
 			if !ok {
+				// Dispatch failures can arrive before the server identifies a stream.
+				if v, found := c.streams.LoadAndDelete(seq); found {
+					message := msg.Header.Error
+					if message == "" {
+						message = "rpc: received unary response for stream"
+					}
+					v.(*ClientStreamConn).Error(errors.New(message))
+				}
 				continue
 			}
 			future := val.(*Future)
@@ -126,11 +146,12 @@ func (c *TCPClient) SendStream(ctx context.Context, msg *protocol.Message, cc co
 
 	stream := NewClientStreamConn(ctx, cc)
 	c.streams.Store(seq, stream)
+	context.AfterFunc(stream.Context(), func() { c.streams.Delete(seq) })
 
 	if c.closed.Load() == 1 {
-		if _, ok := c.streams.LoadAndDelete(seq); ok {
-			return nil, errors.New("connection closed")
-		}
+		stream.Cancel()
+		c.streams.Delete(seq)
+		return nil, errors.New("connection closed")
 	}
 
 	c.writeMu.Lock()
@@ -138,6 +159,7 @@ func (c *TCPClient) SendStream(ctx context.Context, msg *protocol.Message, cc co
 	c.writeMu.Unlock()
 
 	if err != nil {
+		stream.Cancel()
 		c.streams.Delete(seq)
 		c.fail(err)
 		return nil, err

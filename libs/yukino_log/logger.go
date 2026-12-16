@@ -227,7 +227,7 @@ func (l *Logger) write(level Level, skip int, format string, args []any) {
 		l.mu.RUnlock()
 		return
 	}
-	out, now, loc := l.output, l.now, l.location
+	out, flush, now, loc := l.output, l.flush, l.now, l.location
 	l.mu.RUnlock()
 
 	_, file, line, ok := runtime.Caller(skip)
@@ -252,14 +252,19 @@ func (l *Logger) write(level Level, skip int, format string, args []any) {
 	}
 	buf = appendSuffix(buf, file, line)
 
-	_, err := out(buf)
+	n, err := out(buf)
+	if err == nil && n != len(buf) {
+		err = io.ErrShortWrite
+	}
 	releaseLine(bp, buf)
 	if err != nil {
 		report("writing log output", err)
 	}
 	if level == LevelFatal {
-		if ferr := l.Flush(); ferr != nil {
-			report("flushing log output", ferr)
+		if flush != nil {
+			if ferr := flush(); ferr != nil {
+				report("flushing log output", ferr)
+			}
 		}
 		panic(FatalError{Message: fatalMsg})
 	}

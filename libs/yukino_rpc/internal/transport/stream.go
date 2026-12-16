@@ -55,6 +55,7 @@ func (s *ClientStreamConn) terminate(err error) {
 	s.once.Do(func() {
 		s.termErr = err
 		close(s.termCh)
+		s.cancel()
 	})
 }
 
@@ -68,15 +69,20 @@ func (s *ClientStreamConn) Recv(msg any) error {
 	select {
 	case frame := <-s.ch:
 		return s.codec.Unmarshal(frame.body, msg)
-	case <-s.termCh:
+	case <-s.ctx.Done():
+		// A terminal frame also cancels the child context. Prefer its
+		// result and drain any frames already queued before it.
+		select {
+		case <-s.termCh:
+		default:
+			return s.ctx.Err()
+		}
 		select {
 		case frame := <-s.ch:
 			return s.codec.Unmarshal(frame.body, msg)
 		default:
 		}
 		return s.termErr
-	case <-s.ctx.Done():
-		return s.ctx.Err()
 	}
 }
 

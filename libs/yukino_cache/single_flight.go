@@ -16,6 +16,10 @@ type SingleFlightGroup struct {
 }
 
 func (g *SingleFlightGroup) Do(key string, fn func() (any, error)) (any, error) {
+	return g.do(key, func(*call) (any, error) { return fn() })
+}
+
+func (g *SingleFlightGroup) do(key string, fn func(*call) (any, error)) (any, error) {
 	c := &call{}
 	c.wg.Add(1)
 
@@ -26,7 +30,7 @@ func (g *SingleFlightGroup) Do(key string, fn func() (any, error)) (any, error) 
 		return existing.val, existing.err
 	}
 
-	defer g.m.Delete(key)
+	defer g.m.CompareAndDelete(key, c)
 	defer c.wg.Done()
 
 	func() {
@@ -35,7 +39,7 @@ func (g *SingleFlightGroup) Do(key string, fn func() (any, error)) (any, error) 
 				c.val, c.err = nil, fmt.Errorf("singleflight: panic during call: %v", r)
 			}
 		}()
-		c.val, c.err = fn()
+		c.val, c.err = fn(c)
 	}()
 
 	return c.val, c.err

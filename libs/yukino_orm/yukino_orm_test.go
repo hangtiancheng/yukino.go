@@ -1199,3 +1199,34 @@ func TestGroupStateRejectedByNonAggregate(t *testing.T) {
 		t.Fatal("Cursor with pending GroupBy must error")
 	}
 }
+
+func TestExplicitAndWithRepeatedField(t *testing.T) {
+	e, ctx := openTestEngine(t)
+	q := e.Collection("orders")
+	if _, err := q.Insert(ctx, bson.M{"account": 1, "amount": 5}, bson.M{"account": 2, "amount": 5}); err != nil {
+		t.Fatal(err)
+	}
+	count, err := q.Where(bson.M{"$and": bson.A{bson.M{"account": 1}}}).Where("amount", ">", 1).Where("amount", ">", 2).Count(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("count = %d, %v", count, err)
+	}
+}
+
+func TestPluckCompoundID(t *testing.T) {
+	e, ctx := openTestEngine(t)
+	q := e.Collection("orders")
+	if _, err := q.Insert(ctx, bson.M{"_id": bson.M{"account": 1, "order": 2}}); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	if err := q.Pluck(ctx, "_id.account", &ids); err != nil || len(ids) != 1 || ids[0] != 1 {
+		t.Fatalf("ids = %v, %v", ids, err)
+	}
+}
+
+func TestNormalizeTypedMap(t *testing.T) {
+	type patch map[string]int
+	if m, ok := normalizeUpdate(patch{"qty": 2}).(bson.M); !ok || m["$set"] == nil {
+		t.Fatal("typed map missing $set")
+	}
+}

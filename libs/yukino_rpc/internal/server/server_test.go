@@ -64,7 +64,7 @@ func TestHandlerInvokeGRPCStyle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invoke returned error: %v", err)
 	}
-	if result.(testReply).Result != 7 {
+	if result.(*testReply).Result != 7 {
 		t.Fatalf("result = %+v", result)
 	}
 	if _, _, err := h.invoke(t.Context(), nil, 1, &grpcStyleService{}, "Test", "Fail", body, cc, nil); err == nil || !strings.Contains(err.Error(), "service failed") {
@@ -74,7 +74,7 @@ func TestHandlerInvokeGRPCStyle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NilReply returned error: %v", err)
 	}
-	if result != nil {
+	if result.(*testReply) != nil {
 		t.Fatalf("expected nil result, got %v", result)
 	}
 }
@@ -93,7 +93,7 @@ func TestHandlerInvoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invoke returned error: %v", err)
 	}
-	if result.(testReply).Result != 7 {
+	if result.(*testReply).Result != 7 {
 		t.Fatalf("result = %+v", result)
 	}
 	if _, _, err := h.invoke(t.Context(), nil, 1, nil, "Missing", "Add", body, cc, nil); err == nil || !strings.Contains(err.Error(), "service not found") {

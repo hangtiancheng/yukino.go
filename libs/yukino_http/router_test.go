@@ -102,3 +102,15 @@ func TestNodeStringAndTravel(t *testing.T) {
 		t.Fatal("node String returned empty value")
 	}
 }
+
+func TestRouteAndMiddlewareUseSameSegments(t *testing.T) {
+	app := New()
+	group := app.Router("/api/v1")
+	group.Use(func(ctx *Context, next func()) { ctx.Set("X-Group", "yes"); next() })
+	group.Get("/files/*name", func(ctx *Context, next func()) { ctx.String("%s", ctx.Param("name")) })
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest("GET", "/api//v1/files/*literal/end", nil))
+	if rec.Header().Get("X-Group") != "yes" || rec.Body.String() != "*literal/end" {
+		t.Fatalf("headers %v, body %q", rec.Header(), rec.Body.String())
+	}
+}

@@ -587,3 +587,21 @@ func TestRecordSizeBoundaryRoundTrip(t *testing.T) {
 		t.Fatalf("oversized dump error = %v", err)
 	}
 }
+
+func TestDumpFileCleansUpCodecPanic(t *testing.T) {
+	dir := t.TempDir()
+	list := New[int, string]()
+	list.Set(1, "value")
+	format := NewFormat(IntCodec(), StringCodec())
+	format.Value.Encode = func(string) (string, error) { panic("codec") }
+	defer func() {
+		if recover() != "codec" {
+			t.Fatal("expected codec panic")
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil || len(files) != 0 {
+			t.Fatalf("temporary files = %v, %v", files, err)
+		}
+	}()
+	_ = list.DumpFile(filepath.Join(dir, "snapshot"), format)
+}

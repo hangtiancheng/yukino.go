@@ -278,3 +278,18 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.b.String()
 }
+
+func TestFatalFlushesOriginalOutput(t *testing.T) {
+	flushed := false
+	var l *Logger
+	l = New(Options{
+		Output: func(p []byte) (int, error) { l.SetFlush(nil); return len(p), nil },
+		Flush:  func() error { flushed = true; return nil },
+	})
+	defer func() {
+		if _, ok := recover().(FatalError); !ok || !flushed {
+			t.Fatal("fatal record was not flushed to its original destination")
+		}
+	}()
+	l.Fatal("fatal")
+}

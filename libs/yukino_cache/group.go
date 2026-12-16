@@ -39,6 +39,7 @@ type Group struct {
 	peersMu    sync.RWMutex
 	peers      PeerPicker
 	loader     *SingleFlightGroup
+	fillMu     sync.RWMutex // coordinates cache fills with explicit mutations
 	expiration time.Duration
 	closed     atomic.Int32
 	stats      groupStats
@@ -152,15 +153,11 @@ func (g *Group) Set(ctx context.Context, key string, value []byte) error {
 	}
 
 	view := ByteView{b: cloneBytes(value)}
-	if g.expiration > 0 {
-		g.mainCache.AddWithExpiration(key, view, time.Now().Add(g.expiration))
-	} else {
-		g.mainCache.Add(key, view)
-	}
+	g.mutate(key, func() { g.store(key, view) })
 
 	if !isPeerRequest(ctx) {
 		if peers := g.getPeers(); peers != nil {
-			go g.syncToPeers(peers, "set", key, value)
+			go g.syncToPeers(peers, "set", key, view)
 		}
 	}
 
@@ -175,20 +172,28 @@ func (g *Group) Delete(ctx context.Context, key string) error {
 		return ErrKeyRequired
 	}
 
-	g.mainCache.Delete(key)
+	g.mutate(key, func() { g.mainCache.Delete(key) })
 
 	if !isPeerRequest(ctx) {
 		if peers := g.getPeers(); peers != nil {
-			go g.syncToPeers(peers, "delete", key, nil)
+			go g.syncToPeers(peers, "delete", key, ByteView{})
 		}
 	}
 
 	return nil
 }
 
+// mutate retires older loads before allowing their results to be cached.
+func (g *Group) mutate(key string, fn func()) {
+	g.fillMu.Lock()
+	defer g.fillMu.Unlock()
+	fn()
+	g.loader.m.Delete(key)
+}
+
 const peerSyncTimeout = 3 * time.Second
 
-func (g *Group) syncToPeers(peers PeerPicker, op string, key string, value []byte) {
+func (g *Group) syncToPeers(peers PeerPicker, op string, key string, value ByteView) {
 	peer, ok, isSelf := peers.PickPeer(key)
 	if !ok || isSelf || peer == nil {
 		return
@@ -200,7 +205,7 @@ func (g *Group) syncToPeers(peers PeerPicker, op string, key string, value []byt
 	var err error
 	switch op {
 	case "set":
-		err = peer.Set(syncCtx, g.name, key, value)
+		err = peer.Set(syncCtx, g.name, key, value.ByteSlice())
 	case "delete":
 		_, err = peer.Delete(g.name, key)
 	default:
@@ -216,7 +221,10 @@ func (g *Group) Clear() {
 	if g.closed.Load() == 1 {
 		return
 	}
+	g.fillMu.Lock()
+	defer g.fillMu.Unlock()
 	g.mainCache.Clear()
+	g.loader.m.Clear()
 	log.Printf("[YukinoCache] cleared cache for group [%s]", g.name)
 }
 
@@ -230,16 +238,26 @@ func (g *Group) Close() error {
 	}
 
 	groupsMu.Lock()
-	delete(groups, g.name)
+	if groups[g.name] == g {
+		delete(groups, g.name)
+	}
 	groupsMu.Unlock()
 
 	log.Printf("[YukinoCache] closed cache group [%s]", g.name)
 	return nil
 }
 
+func (g *Group) store(key string, view ByteView) {
+	if g.expiration > 0 {
+		g.mainCache.AddWithExpiration(key, view, time.Now().Add(g.expiration))
+	} else {
+		g.mainCache.Add(key, view)
+	}
+}
+
 func (g *Group) load(ctx context.Context, key string) (ByteView, error) {
 	startTime := time.Now()
-	viewInterface, err := g.loader.Do(key, func() (any, error) {
+	viewInterface, err := g.loader.do(key, func(active *call) (any, error) {
 		if view, ok := g.mainCache.Get(ctx, key); ok {
 			return view, nil
 		}
@@ -251,10 +269,11 @@ func (g *Group) load(ctx context.Context, key string) (ByteView, error) {
 			return ByteView{}, err
 		}
 
-		if g.expiration > 0 {
-			g.mainCache.AddWithExpiration(key, view, time.Now().Add(g.expiration))
-		} else {
-			g.mainCache.Add(key, view)
+		// A mutation may have retired this load while the getter was running.
+		g.fillMu.RLock()
+		defer g.fillMu.RUnlock()
+		if current, _ := g.loader.m.Load(key); current == active {
+			g.store(key, view)
 		}
 		return view, nil
 	})

@@ -69,6 +69,11 @@ func TestCodecRegistryErrorsAndPanics(t *testing.T) {
 	}
 	assertPanics(t, func() { Register(Type(100), nil) })
 	Register(Type(101), func() Codec { return &jSONCodec{} })
+	t.Cleanup(func() {
+		mu.Lock()
+		delete(factories, Type(101))
+		mu.Unlock()
+	})
 	assertPanics(t, func() { Register(Type(101), func() Codec { return &jSONCodec{} }) })
 }
 
@@ -95,6 +100,11 @@ func TestCompression(t *testing.T) {
 		t.Fatal("expected invalid gzip error")
 	}
 	RegisterCompressor(CompressionType(88), failingCompressor{})
+	t.Cleanup(func() {
+		compressorMu.Lock()
+		delete(compressors, CompressionType(88))
+		compressorMu.Unlock()
+	})
 	if _, err := Compress(input, CompressionType(88)); err == nil {
 		t.Fatal("expected compressor failure")
 	}

@@ -262,6 +262,14 @@ func normalizeUpdate(update any) any {
 		}
 		v = v.Elem()
 	}
+	if v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String {
+		for it := v.MapRange(); it.Next(); {
+			if strings.HasPrefix(it.Key().String(), "$") {
+				return update
+			}
+		}
+		return bson.M{"$set": update}
+	}
 	if v.Kind() == reflect.Struct {
 		return bson.M{"$set": update}
 	}

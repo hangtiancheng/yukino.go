@@ -36,9 +36,8 @@ func Register(t Type, f Factory) {
 
 func New(t Type) (Codec, error) {
 	mu.RLock()
-	defer mu.RUnlock()
-
 	f, ok := factories[t]
+	mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("codec: type %d not registered", t)
 	}

@@ -284,3 +284,52 @@ func TestClientStreamTerminalNonBlocking(t *testing.T) {
 		t.Fatalf("Recv after end = %v, want io.EOF", err)
 	}
 }
+
+func TestFutureObserversCanWait(t *testing.T) {
+	f := NewFuture()
+	var called int
+	f.OnComplete(func(error) { called++ })
+	f.OnComplete(func(error) {
+		if !f.IsDone() {
+			t.Error("callback cannot wait on its own result")
+		}
+		called++
+	})
+	f.Done(nil, nil)
+	if called != 2 {
+		t.Fatalf("callbacks = %d", called)
+	}
+}
+
+func TestLocalCompletionReleasesPending(t *testing.T) {
+	a, b := net.Pipe()
+	client := &TCPClient{conn: NewTCPConnection(a)}
+	defer client.Close()
+	defer b.Close()
+	go io.Copy(io.Discard, b)
+	msg := &protocol.Message{Header: &protocol.Header{}}
+	f, err := client.SendAsync(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Done(nil, context.DeadlineExceeded)
+	if _, ok := client.pending.Load(msg.Header.RequestID); ok {
+		t.Error("timed-out request retained")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := client.SendStream(ctx, msg, testCodec{}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	deadline := time.Now().Add(time.Second)
+	for {
+		if _, ok := client.streams.Load(msg.Header.RequestID); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cancelled stream retained")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

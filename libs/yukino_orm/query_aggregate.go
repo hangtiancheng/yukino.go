@@ -54,7 +54,7 @@ func (q *Query) Pluck(ctx context.Context, field string, out any) error {
 		opts.SetSkip(q.skip)
 	}
 	projection := bson.M{field: 1}
-	if field != "_id" {
+	if field != "_id" && !strings.HasPrefix(field, "_id.") {
 		projection["_id"] = 0
 	}
 	opts.SetProjection(projection)

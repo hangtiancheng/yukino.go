@@ -72,7 +72,7 @@ func (w *SSEWriter) Retry(ms int) {
 
 func (w *SSEWriter) Comment(text string) {
 	w.mu.Lock()
-	for line := range strings.SplitSeq(text, "\n") {
+	for line := range strings.SplitSeq(normalizeSSELines(text), "\n") {
 		fmt.Fprintf(w.ctx.Writer, ": %s\n", line)
 	}
 	fmt.Fprint(w.ctx.Writer, "\n")
@@ -127,6 +127,8 @@ func (w *SSEWriter) Stream(ch <-chan string) {
 }
 
 func (w *SSEWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.flush()
 }
 
@@ -134,8 +136,13 @@ func (w *SSEWriter) Done() {
 	w.Data("[DONE]")
 }
 
+func normalizeSSELines(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
+}
+
 func (w *SSEWriter) writeData(data string) {
-	lines := strings.SplitSeq(data, "\n")
+	lines := strings.SplitSeq(normalizeSSELines(data), "\n")
 	for line := range lines {
 		fmt.Fprintf(w.ctx.Writer, "data: %s\n", line)
 	}

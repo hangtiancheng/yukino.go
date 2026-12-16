@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,95 +77,106 @@ func (r *Registry) Register(service string, ins Instance, ttl int64) error {
 }
 
 func (r *Registry) Discover(service string) ([]Instance, error) {
-	r.mu.RLock()
-	if _, ok := r.services[service]; ok {
-		instances := r.copyInstances(service)
-		r.mu.RUnlock()
-		return instances, nil
-	}
-	r.mu.RUnlock()
+	return r.DiscoverContext(context.Background(), service)
+}
 
-	if err := r.initService(service); err != nil {
+// DiscoverContext bounds the initial lookup by ctx. The registry owns the
+// subsequent watch, which stays active across individual RPCs.
+func (r *Registry) DiscoverContext(ctx context.Context, service string) ([]Instance, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if instances := r.copyInstances(service); instances != nil {
+		return instances, nil
+	}
 
+	key := r.prefix + service + "/"
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(r.ctx, cancel)
+	defer stop()
+	instances, rev, err := r.snapshot(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	// Another caller may have installed a newer snapshot during the Get.
+	r.mu.Lock()
+	if _, exists := r.services[service]; !exists {
+		r.services[service] = instances
+		go r.watch(service, key, rev)
+	}
+	r.mu.Unlock()
 	return r.copyInstances(service), nil
 }
 
-func (r *Registry) initService(service string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if _, ok := r.services[service]; ok {
-		return nil
-	}
-
-	key := fmt.Sprintf("%s%s/", r.prefix, service)
-
-	resp, err := r.client.Get(r.ctx, key, client_v3.WithPrefix())
+func (r *Registry) snapshot(ctx context.Context, key string) (map[string]Instance, int64, error) {
+	resp, err := r.client.Get(ctx, key, client_v3.WithPrefix())
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-
-	r.services[service] = make(map[string]Instance)
-
+	instances := make(map[string]Instance, len(resp.Kvs))
 	for _, kv := range resp.Kvs {
 		addr := string(kv.Value)
-		r.services[service][addr] = Instance{Addr: addr}
+		instances[addr] = Instance{Addr: addr}
 	}
-
-	go r.watch(service)
-
-	return nil
+	return instances, resp.Header.Revision, nil
 }
 
-func (r *Registry) watch(service string) {
-	key := fmt.Sprintf("%s%s/", r.prefix, service)
-
-	for {
-		select {
-		case <-r.ctx.Done():
-			return
-		default:
-		}
-		watchChan := r.client.Watch(r.ctx, key, client_v3.WithPrefix())
-
-		for watchResp := range watchChan {
-			for _, event := range watchResp.Events {
+func (r *Registry) watch(service, key string, rev int64) {
+	for r.ctx.Err() == nil {
+		events := r.client.Watch(r.ctx, key, client_v3.WithPrefix(), client_v3.WithRev(rev+1))
+		for resp := range events {
+			if resp.Canceled || resp.Err() != nil {
+				break
+			}
+			r.mu.Lock()
+			for _, event := range resp.Events {
 				switch event.Type {
-
 				case client_v3.EventTypePut:
 					addr := string(event.Kv.Value)
-					r.mu.Lock()
 					r.services[service][addr] = Instance{Addr: addr}
-					r.mu.Unlock()
-
 				case client_v3.EventTypeDelete:
-					deletedKey := string(event.Kv.Key)
-					addr := strings.TrimPrefix(deletedKey, r.prefix+service+"/")
-					r.mu.Lock()
-					delete(r.services[service], addr)
-					r.mu.Unlock()
+					delete(r.services[service], strings.TrimPrefix(string(event.Kv.Key), key))
 				}
 			}
+			r.mu.Unlock()
 		}
 
-		select {
-		case <-r.ctx.Done():
-			return
-		case <-time.After(time.Second):
+		// A dropped or compacted watch may have missed removals.
+		for {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			instances, latest, err := r.snapshot(r.ctx, key)
+			if err != nil {
+				continue
+			}
+			r.mu.Lock()
+			r.services[service] = instances
+			r.mu.Unlock()
+			rev = latest
+			break
 		}
 	}
 }
 
 func (r *Registry) copyInstances(service string) []Instance {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	var instances []Instance
-	for _, ins := range r.services[service] {
+	cached, ok := r.services[service]
+	if !ok {
+		r.mu.RUnlock()
+		return nil
+	}
+	instances := make([]Instance, 0, len(cached))
+	for _, ins := range cached {
 		instances = append(instances, ins)
 	}
+	r.mu.RUnlock()
+
+	// Position-based balancers need a stable order between updates.
+	slices.SortFunc(instances, func(a, b Instance) int { return strings.Compare(a.Addr, b.Addr) })
 	return instances
 }
 

@@ -91,3 +91,20 @@ func TestMapConcurrentAccess(t *testing.T) {
 		t.Fatal("expected stats after Get calls")
 	}
 }
+
+func TestHashCollisionPreservesOtherOwners(t *testing.T) {
+	cfg := &ConHashConfig{DefaultReplicas: 3, HashFunc: func([]byte) uint32 { return 1 }}
+	a, b := NewConsistentHash(WithConsistentHashConfig(cfg)), NewConsistentHash(WithConsistentHashConfig(cfg))
+	a.Add("a", "b")
+	b.Add("b", "a")
+	owner := a.Get("key")
+	if owner == "" || owner != b.Get("key") {
+		t.Fatal("collision depends on discovery order")
+	}
+	if err := a.Remove(owner); err != nil {
+		t.Fatal(err)
+	}
+	if remaining := a.Get("key"); remaining == "" || remaining == owner {
+		t.Fatalf("remaining owner = %q", remaining)
+	}
+}

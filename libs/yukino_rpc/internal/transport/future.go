@@ -16,7 +16,8 @@ type Future struct {
 	codec codec.Codec
 
 	complete   bool
-	onComplete func(error)
+	onComplete []func(error)
+	release    func()
 }
 
 func NewFuture() *Future {
@@ -56,14 +57,18 @@ func (f *Future) Done(res []byte, err error) {
 	f.res = res
 	f.err = err
 	f.complete = true
-	onComplete := f.onComplete
+	if f.release != nil {
+		f.release()
+		f.release = nil
+	}
+	callbacks := f.onComplete
+	f.onComplete = nil
+	close(f.done)
 	f.mu.Unlock()
 
-	if onComplete != nil {
-		onComplete(err)
+	for _, fn := range callbacks {
+		fn(err)
 	}
-
-	close(f.done)
 }
 
 func (f *Future) Wait() ([]byte, error) {
@@ -73,18 +78,20 @@ func (f *Future) Wait() ([]byte, error) {
 	return f.res, f.err
 }
 
+// OnComplete registers a callback. The result is available to every callback.
 func (f *Future) OnComplete(fn func(error)) {
+	if fn == nil {
+		return
+	}
 	f.mu.Lock()
 	if !f.complete {
-		f.onComplete = fn
+		f.onComplete = append(f.onComplete, fn)
 		f.mu.Unlock()
 		return
 	}
 	err := f.err
 	f.mu.Unlock()
-	if fn != nil {
-		fn(err)
-	}
+	fn(err)
 }
 
 func (f *Future) WaitWithContext(ctx context.Context) ([]byte, error) {

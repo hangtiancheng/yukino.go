@@ -28,6 +28,9 @@ func normalizePrefix(prefix string) string {
 	if prefix == "" {
 		return ""
 	}
+	if strings.Contains(prefix, "//") {
+		prefix = "/" + strings.Join(splitPath(prefix, false), "/")
+	}
 	if !strings.HasPrefix(prefix, "/") {
 		prefix = "/" + prefix
 	}

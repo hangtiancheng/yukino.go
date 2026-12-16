@@ -114,7 +114,11 @@ func (cc *ClientConn) invokeStatic(ctx context.Context, service, method string, 
 	if err != nil {
 		return err
 	}
-	return future.GetResultWithContext(ctx, reply)
+	err = future.GetResultWithContext(ctx, reply)
+	if err != nil && ctx.Err() != nil {
+		future.Done(nil, ctx.Err())
+	}
+	return err
 }
 
 func (cc *ClientConn) InvokeAsync(ctx context.Context, service, method string, args any) (*Future, error) {
@@ -138,6 +142,8 @@ func (cc *ClientConn) invokeAsyncStatic(ctx context.Context, service, method str
 		defer timer.Stop()
 		select {
 		case <-future.DoneChan():
+		case <-ctx.Done():
+			future.Done(nil, ctx.Err())
 		case <-timer.C:
 			future.Done(nil, context.DeadlineExceeded)
 		}

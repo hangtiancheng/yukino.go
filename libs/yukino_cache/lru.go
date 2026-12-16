@@ -41,7 +41,7 @@ func NewStore(opts StoreOptions) *lruStore {
 		opts.CleanupInterval = time.Minute
 	}
 
-	mask := MaskOfNextPowOf2(opts.BucketCount)
+	mask := int(MaskOfNextPowOf2(opts.BucketCount))
 
 	var maxBucketBytes int64
 	if opts.MaxBytes > 0 {
@@ -116,11 +116,11 @@ func (s *lruStore) Set(key string, value Value) error {
 }
 
 func (s *lruStore) SetWithExpiration(key string, value Value, expiration time.Duration) error {
-	var expireAt int64
+	expireAt := int64(maxExpireAt)
 	if expiration > 0 {
-		expireAt = Now() + expiration.Nanoseconds()
-	} else {
-		expireAt = maxExpireAt
+		if now := Now(); expiration.Nanoseconds() <= maxExpireAt-now {
+			expireAt = now + expiration.Nanoseconds()
+		}
 	}
 
 	idx := HashBKRD(key) & s.mask
@@ -305,7 +305,7 @@ type cache struct {
 
 func Create(cap uint16) *cache {
 	return &cache{
-		doubleLink: make([][2]uint16, cap+1),
+		doubleLink: make([][2]uint16, int(cap)+1),
 		m:          make([]node, cap),
 		hashMap:    make(map[string]uint16, cap),
 		last:       0,

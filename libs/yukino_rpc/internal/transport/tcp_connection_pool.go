@@ -43,7 +43,7 @@ func (p *ConnectionPool) Acquire(ctx context.Context) (*TCPClient, error) {
 	}
 
 	if len(p.conns) < p.maxActive {
-		conn, err := newTCPClient(p.addr)
+		conn, err := dialTCPClient(ctx, p.addr)
 		if err != nil {
 			return nil, err
 		}
@@ -69,7 +69,7 @@ func (p *ConnectionPool) Acquire(ctx context.Context) (*TCPClient, error) {
 		i--
 	}
 
-	conn, err := newTCPClient(p.addr)
+	conn, err := dialTCPClient(ctx, p.addr)
 	if err != nil {
 		return nil, err
 	}
@@ -80,14 +80,16 @@ func (p *ConnectionPool) Acquire(ctx context.Context) (*TCPClient, error) {
 
 func (p *ConnectionPool) Close() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
 	if p.closed {
+		p.mu.Unlock()
 		return
 	}
 	p.closed = true
+	conns := p.conns
+	p.conns = nil
+	p.mu.Unlock()
 
-	for _, conn := range p.conns {
+	for _, conn := range conns {
 		conn.Close()
 	}
 }

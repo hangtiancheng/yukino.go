@@ -18,12 +18,16 @@ func newRouter() *router {
 }
 
 func parsePattern(pattern string) []string {
-	vs := strings.Split(pattern, "/")
+	return splitPath(pattern, true)
+}
+
+func splitPath(path string, pattern bool) []string {
+	vs := strings.Split(path, "/")
 	parts := make([]string, 0)
 	for _, item := range vs {
 		if item != "" {
 			parts = append(parts, item)
-			if item[0] == '*' {
+			if pattern && item[0] == '*' {
 				break
 			}
 		}
@@ -43,7 +47,7 @@ func (r *router) addRoute(method string, pattern string, handler Middleware) {
 }
 
 func (r *router) getRoute(method string, path string) (*node, map[string]string) {
-	searchParts := parsePattern(path)
+	searchParts := splitPath(path, false)
 	params := make(map[string]string)
 	root, ok := r.roots[method]
 	if !ok {
