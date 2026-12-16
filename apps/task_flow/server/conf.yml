@@ -27,7 +27,8 @@ llm:
   base_url_env: OPENAI_BASE_URL
   api_key_env: OPENAI_API_KEY
   model_env: OPENAI_MODEL
-  default_model: gpt-4o-mini
+  default_base_url: https://api.deepseek.com
+  default_model: deepseek-flash
   max_tool_rounds: 8
   request_timeout_seconds: 180
   max_output_tokens: 8192

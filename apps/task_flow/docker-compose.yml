@@ -62,8 +62,8 @@ services:
     environment:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-task_flow_secret}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.deepseek.com}
+      OPENAI_MODEL: ${OPENAI_MODEL:-deepseek-flash}
       SENTRY_DSN: ${SENTRY_DSN:-}
       TASK_FLOW_API_TOKEN: ${TASK_FLOW_API_TOKEN:-}
       TASK_FLOW_INTERNAL_TOKEN: ${TASK_FLOW_INTERNAL_TOKEN:-}

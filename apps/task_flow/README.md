@@ -31,8 +31,8 @@ cd server
 cp conf.example.yml conf.yml
 export MYSQL_PASSWORD=pass
 export OPENAI_API_KEY=your-key
-export OPENAI_BASE_URL=https://api.openai.com/v1
-export OPENAI_MODEL=gpt-4o-mini
+export OPENAI_BASE_URL=https://api.deepseek.com
+export OPENAI_MODEL=deepseek-flash
 go run ./cmd/task_flow --config conf.yml
 ```
 

@@ -88,6 +88,7 @@ type LLMConf struct {
 	BaseURLEnv            string `yaml:"base_url_env"`
 	APIKeyEnv             string `yaml:"api_key_env"`
 	ModelEnv              string `yaml:"model_env"`
+	DefaultBaseURL        string `yaml:"default_base_url"`
 	DefaultModel          string `yaml:"default_model"`
 	MaxToolRounds         int    `yaml:"max_tool_rounds"`
 	RequestTimeoutSeconds int    `yaml:"request_timeout_seconds"`
@@ -97,8 +98,13 @@ type LLMConf struct {
 	RedisKeyPrefix        string `yaml:"redis_key_prefix"`
 }
 
-func (l LLMConf) BaseURL() string { return os.Getenv(l.BaseURLEnv) }
-func (l LLMConf) APIKey() string  { return os.Getenv(l.APIKeyEnv) }
+func (l LLMConf) BaseURL() string {
+	if u := os.Getenv(l.BaseURLEnv); u != "" {
+		return u
+	}
+	return l.DefaultBaseURL
+}
+func (l LLMConf) APIKey() string { return os.Getenv(l.APIKeyEnv) }
 func (l LLMConf) Model() string {
 	if m := os.Getenv(l.ModelEnv); m != "" {
 		return m
@@ -289,6 +295,12 @@ func (c *Config) repair() {
 	}
 	if c.LLM.ModelEnv == "" {
 		c.LLM.ModelEnv = "OPENAI_MODEL"
+	}
+	if c.LLM.DefaultBaseURL == "" {
+		c.LLM.DefaultBaseURL = "https://api.deepseek.com"
+	}
+	if c.LLM.DefaultModel == "" {
+		c.LLM.DefaultModel = "deepseek-flash"
 	}
 	if c.LLM.MaxToolRounds == 0 {
 		c.LLM.MaxToolRounds = 8
