@@ -250,3 +250,50 @@ func TestRenewalTransportErrorFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCanceledLockDoesNotCreateCleanupLease(t *testing.T) {
+	client := &hookedClient{LockClient: newFakeClient()}
+	client.eval = func(context.Context, string, int, []any) (any, error) {
+		t.Error("unexpected cleanup before attempting SET")
+		return nil, errors.New("offline")
+	}
+	lock := NewRedisLock("k", client, WithExpireSeconds(1))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := lock.Lock(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	client.eval = nil
+	if err := lock.Lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Unlock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestContentionDoesNotCreateCleanupLease(t *testing.T) {
+	fc := newFakeClient()
+	owner := NewRedisLock("k", fc, WithExpireSeconds(1))
+	if err := owner.Lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client := &hookedClient{LockClient: fc, eval: func(context.Context, string, int, []any) (any, error) {
+		t.Fatal("SET NX declined the write, no cleanup needed")
+		return nil, nil
+	}}
+	waiter := NewRedisLock("k", client, WithExpireSeconds(1))
+	if err := waiter.Lock(t.Context()); !errors.Is(err, ErrLockAcquiredByOthers) {
+		t.Fatal(err)
+	}
+	if err := owner.Unlock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client.eval = nil
+	if err := waiter.Lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := waiter.Unlock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

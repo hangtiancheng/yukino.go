@@ -71,6 +71,9 @@ func (t *TXManager) Transaction(ctx context.Context, reqs ...*RequestEntity) (st
 	if ctx == nil {
 		return "", false, errors.New("nil transaction context")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
 	ctx2, cancel := context.WithTimeout(ctx, t.opts.Timeout)
 	defer cancel()
 
@@ -84,7 +87,8 @@ func (t *TXManager) Transaction(ctx context.Context, reqs ...*RequestEntity) (st
 		return "", false, err
 	}
 
-	return txID, t.twoPhaseCommit(ctx2, txID, componentEntities), nil
+	committed, err := t.twoPhaseCommit(ctx2, txID, componentEntities)
+	return txID, committed, err
 }
 
 func (t *TXManager) backOffTick(tick time.Duration) time.Duration {
@@ -138,7 +142,7 @@ func (t *TXManager) batchAdvanceProgress(ctx context.Context, txs []*Transaction
 	for i := 0; i < 8; i++ {
 		workers.Go(func() {
 			for tx := range jobs {
-				if err := t.advanceProgress(ctx, tx); err != nil {
+				if _, err := t.advanceProgress(ctx, tx); err != nil {
 					errs <- err
 				}
 			}
@@ -159,118 +163,85 @@ func (t *TXManager) batchAdvanceProgress(ctx context.Context, txs []*Transaction
 	return ctx.Err()
 }
 
-func (t *TXManager) advanceProgressByTXID(ctx context.Context, txID string) error {
-	tx, err := t.txStore.GetTX(ctx, txID)
-	if err != nil {
-		return err
+func (t *TXManager) advanceProgress(ctx context.Context, tx *Transaction) (bool, error) {
+	if tx == nil || tx.TXID == "" || len(tx.Components) == 0 {
+		return false, errors.New("invalid transaction")
 	}
-	return t.advanceProgress(ctx, tx)
-}
-
-func (t *TXManager) advanceProgress(ctx context.Context, tx *Transaction) error {
-	if tx == nil {
-		return errors.New("nil transaction")
+	if tx.Status == TXSuccessful || tx.Status == TXFailure {
+		return tx.Status == TXSuccessful, nil
 	}
-	txStatus := tx.getStatus(time.Now().Add(-t.opts.Timeout))
-	if txStatus == TXHanging {
-		return nil
-	}
-
-	success := txStatus == TXSuccessful
-	var confirmOrCancel func(ctx context.Context, component TCCComponent) (*TCCResp, error)
-	var txAdvanceProgress func(ctx context.Context) error
-	if success {
-		confirmOrCancel = func(ctx context.Context, component TCCComponent) (*TCCResp, error) {
-			return component.Confirm(ctx, tx.TXID)
-		}
-		txAdvanceProgress = func(ctx context.Context) error {
-			return t.txStore.TXSubmit(ctx, tx.TXID, true)
-		}
-
-	} else {
-		confirmOrCancel = func(ctx context.Context, component TCCComponent) (*TCCResp, error) {
-			return component.Cancel(ctx, tx.TXID)
-		}
-
-		txAdvanceProgress = func(ctx context.Context) error {
-			return t.txStore.TXSubmit(ctx, tx.TXID, false)
-		}
-	}
-
 	for _, component := range tx.Components {
-		if component == nil {
-			return errors.New("nil transaction component")
+		if component == nil || component.ComponentID == "" {
+			return false, errors.New("invalid transaction component")
 		}
+	}
+	status := tx.getStatus(time.Now().Add(-t.opts.Timeout))
+	if status == TXHanging {
+		return false, nil
+	}
+
+	success := status == TXSuccessful
+	for _, component := range tx.Components {
 		components, err := t.registryCenter.getComponents(component.ComponentID)
-		if err != nil || len(components) == 0 {
-			return errors.New("get tcc component failed")
-		}
-		resp, err := confirmOrCancel(ctx, components[0])
 		if err != nil {
-			return err
+			return false, err
+		}
+		var resp *TCCResp
+		if success {
+			resp, err = components[0].Confirm(ctx, tx.TXID)
+		} else {
+			resp, err = components[0].Cancel(ctx, tx.TXID)
+		}
+		if err != nil {
+			return false, err
 		}
 		if resp == nil || !resp.ACK || resp.ComponentID != component.ComponentID || resp.TXID != tx.TXID {
-			return fmt.Errorf("component: %s ack failed", component.ComponentID)
+			return false, fmt.Errorf("component: %s ack failed", component.ComponentID)
 		}
 	}
 
-	return txAdvanceProgress(ctx)
+	if err := t.txStore.TXSubmit(ctx, tx.TXID, success); err != nil {
+		return false, err
+	}
+	return success, nil
 }
 
-func (t *TXManager) twoPhaseCommit(ctx context.Context, txID string, componentEntities ComponentEntities) bool {
-	ctx2, cancel := context.WithCancel(ctx)
+func (t *TXManager) twoPhaseCommit(ctx context.Context, txID string, componentEntities ComponentEntities) (bool, error) {
+	tryCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	errCh := make(chan error, len(componentEntities))
-	go func() {
-		var wg sync.WaitGroup
-		for _, componentEntity := range componentEntities {
-			wg.Go(func() {
-				resp, err := componentEntity.Component.Try(ctx2, &TCCReq{
-					ComponentID: componentEntity.Component.ID(),
-					TXID:        txID,
-					Data:        componentEntity.Request,
-				})
-				if err != nil || resp == nil || !resp.ACK ||
-					resp.ComponentID != componentEntity.Component.ID() || resp.TXID != txID {
-					log.ErrorContextf(ctx2, "tx try failed, tx id: %s, component id: %s, err: %v", txID, componentEntity.Component.ID(), err)
-					updateCtx, updateCancel := context.WithTimeout(context.WithoutCancel(ctx2), t.opts.Timeout)
-					if _err := t.txStore.TXUpdate(updateCtx, txID, componentEntity.Component.ID(), false); _err != nil {
-						log.ErrorContextf(ctx2, "tx updated failed, tx id: %s, component id: %s, err: %v", txID, componentEntity.Component.ID(), _err)
-					}
-					updateCancel()
-					errCh <- fmt.Errorf("component: %s try failed", componentEntity.Component.ID())
-					return
-				}
-				updateCtx, updateCancel := context.WithTimeout(context.WithoutCancel(ctx2), t.opts.Timeout)
-				err = t.txStore.TXUpdate(updateCtx, txID, componentEntity.Component.ID(), true)
-				updateCancel()
-				if err != nil {
-					log.ErrorContextf(ctx2, "tx updated failed, tx id: %s, component id: %s, err: %v", txID, componentEntity.Component.ID(), err)
-					errCh <- err
-				}
-			})
-		}
-
-		wg.Wait()
-		close(errCh)
-	}()
-
-	successful := true
-	if err := <-errCh; err != nil {
-		cancel()
-		successful = false
+	var wg sync.WaitGroup
+	updateErrors := make([]error, len(componentEntities))
+	for i, entity := range componentEntities {
+		wg.Go(func() {
+			id := entity.Component.ID()
+			resp, err := entity.Component.Try(tryCtx, &TCCReq{ComponentID: id, TXID: txID, Data: entity.Request})
+			accepted := err == nil && tryCtx.Err() == nil && resp != nil && resp.ACK && resp.ComponentID == id && resp.TXID == txID
+			if !accepted {
+				cancel()
+				log.ErrorContextf(ctx, "tx try failed, tx id: %s, component id: %s, err: %v", txID, id, err)
+			}
+			updateCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), t.opts.Timeout)
+			defer stop()
+			if err := t.txStore.TXUpdate(updateCtx, txID, id, accepted); err != nil {
+				updateErrors[i] = fmt.Errorf("update component %s: %w", id, err)
+				cancel()
+			}
+		})
 	}
+	wg.Wait()
 
-	for range errCh {
+	// A successful Try does not imply that Confirm or the journal commit succeeded.
+	commitCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), t.opts.Timeout)
+	defer stop()
+	tx, err := t.txStore.GetTX(commitCtx, txID)
+	if err == nil && (tx == nil || tx.TXID != txID) {
+		err = errors.New("unexpected transaction record")
 	}
-
-	commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(ctx), t.opts.Timeout)
-	defer commitCancel()
-	if err := t.advanceProgressByTXID(commitCtx, txID); err != nil {
-		log.ErrorContextf(ctx, "advance tx progress fail, txid: %s, err: %v", txID, err)
+	var committed bool
+	if err == nil {
+		committed, err = t.advanceProgress(commitCtx, tx)
 	}
-	return successful
+	return committed, errors.Join(errors.Join(updateErrors...), err)
 }
 
 func (t *TXManager) getComponents(ctx context.Context, reqs ...*RequestEntity) (ComponentEntities, error) {

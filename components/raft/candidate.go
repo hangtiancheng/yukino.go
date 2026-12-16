@@ -39,6 +39,9 @@ func stepCandidate(r *raft, m Message) {
 		r.becomeFollower(m.Term, m.From)
 		r.handleHeartbeat(m)
 	case voteRespType:
+		if !r.promotable(m.From) {
+			return
+		}
 		granted := r.poll(m.From, !m.Reject)
 		switch r.quorum() {
 		case granted:

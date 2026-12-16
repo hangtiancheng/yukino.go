@@ -112,6 +112,17 @@ func (t *TimeWheel) run() {
 }
 
 func (t *TimeWheel) tick(tickAt time.Time) {
+	if tickAt.Sub(t.nextTick) >= t.interval {
+		// A ticker can drop ticks while the wheel is busy. Rebucket once at
+		// the delivered tick, even if several full revolutions were missed.
+		t.nextTick = tickAt
+		for _, e := range t.keyToETask {
+			task := e.Value.(*taskElement)
+			t.slots[task.pos].Remove(e)
+			task.pos, task.cycle = t.getPosAndCircle(task.executeAt)
+			t.keyToETask[task.key] = t.slots[task.pos].PushBack(task)
+		}
+	}
 	list := t.slots[t.curSlot]
 	defer t.circularIncr()
 	t.execute(list)
@@ -146,11 +157,10 @@ func (t *TimeWheel) execute(l *list.List) {
 }
 
 func (t *TimeWheel) getPosAndCircle(executeAt time.Time) (int, int) {
-	ticks := int64(1)
+	var advance int64
 	if delay := executeAt.Sub(t.nextTick); delay > 0 {
-		ticks += int64((delay-1)/t.interval + 1)
+		advance = int64((delay-1)/t.interval + 1)
 	}
-	advance := ticks - 1
 	slotCount := int64(len(t.slots))
 	pos := (t.curSlot + int(advance%slotCount)) % len(t.slots)
 	cycle := int(advance / slotCount)

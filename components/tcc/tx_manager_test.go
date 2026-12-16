@@ -229,16 +229,16 @@ func (m *mockComponent) Cancel(ctx context.Context, txID string) (*TCCResp, erro
 	}, nil
 }
 
-func Test_txmanager_transaction_success(t *testing.T) {
-	txmanager := NewTXManager(newMockTXStore())
-	defer txmanager.Stop()
+func Test_tx_manager_transaction_success(t *testing.T) {
+	txManager := NewTXManager(newMockTXStore())
+	defer txManager.Stop()
 
 	componentsCnt := 5
 	componentReqs := make([]*RequestEntity, 0, componentsCnt)
 	ctx := context.Background()
 	for i := range componentsCnt {
 		componentID := strconv.Itoa(i)
-		if err := txmanager.Register(newMockComponent(componentID)); err != nil {
+		if err := txManager.Register(newMockComponent(componentID)); err != nil {
 			t.Error(err)
 			return
 		}
@@ -247,7 +247,7 @@ func Test_txmanager_transaction_success(t *testing.T) {
 		})
 	}
 
-	txid, ok, err := txmanager.Transaction(ctx, componentReqs...)
+	txid, ok, err := txManager.Transaction(ctx, componentReqs...)
 	if err != nil {
 		t.Error(err)
 		return
@@ -256,7 +256,7 @@ func Test_txmanager_transaction_success(t *testing.T) {
 	if !ok {
 		t.Error("expected true, got false")
 	}
-	tx, err := txmanager.txStore.GetTX(ctx, txid)
+	tx, err := txManager.txStore.GetTX(ctx, txid)
 	if err != nil {
 		t.Error(err)
 		return
@@ -266,16 +266,16 @@ func Test_txmanager_transaction_success(t *testing.T) {
 	}
 }
 
-func Test_txmanager_transaction_fail(t *testing.T) {
-	txmanager := NewTXManager(newMockTXStore())
-	defer txmanager.Stop()
+func Test_tx_manager_transaction_fail(t *testing.T) {
+	txManager := NewTXManager(newMockTXStore())
+	defer txManager.Stop()
 
 	componentsCnt := 5
 	componentReqs := make([]*RequestEntity, 0, componentsCnt)
 	ctx := context.Background()
 	for i := range componentsCnt {
 		componentID := strconv.Itoa(i)
-		if err := txmanager.Register(newMockComponent(componentID)); err != nil {
+		if err := txManager.Register(newMockComponent(componentID)); err != nil {
 			t.Error(err)
 			return
 		}
@@ -287,7 +287,7 @@ func Test_txmanager_transaction_fail(t *testing.T) {
 		})
 	}
 
-	txid, ok, err := txmanager.Transaction(ctx, componentReqs...)
+	txid, ok, err := txManager.Transaction(ctx, componentReqs...)
 	if err != nil {
 		t.Error(err)
 		return
@@ -296,7 +296,7 @@ func Test_txmanager_transaction_fail(t *testing.T) {
 	if ok {
 		t.Error("expected false, got true")
 	}
-	tx, err := txmanager.txStore.GetTX(ctx, txid)
+	tx, err := txManager.txStore.GetTX(ctx, txid)
 	if err != nil {
 		t.Error(err)
 		return
@@ -306,14 +306,14 @@ func Test_txmanager_transaction_fail(t *testing.T) {
 	}
 }
 
-func Test_txmanager_transaction_concurrent(t *testing.T) {
-	txmanager := NewTXManager(newMockTXStore(), WithMonitorTick(0), WithTimeout(0))
-	defer txmanager.Stop()
+func Test_tx_manager_transaction_concurrent(t *testing.T) {
+	txManager := NewTXManager(newMockTXStore(), WithMonitorTick(0), WithTimeout(0))
+	defer txManager.Stop()
 
 	componentsCnt := 10
 	for i := range componentsCnt {
 		componentID := strconv.Itoa(i)
-		if err := txmanager.Register(newMockComponent(componentID)); err != nil {
+		if err := txManager.Register(newMockComponent(componentID)); err != nil {
 			t.Error(err)
 			return
 		}
@@ -339,7 +339,7 @@ func Test_txmanager_transaction_concurrent(t *testing.T) {
 				})
 			}
 
-			txid, ok, err := txmanager.Transaction(ctx, componentReqs...)
+			txid, ok, err := txManager.Transaction(ctx, componentReqs...)
 			if err != nil {
 				t.Error(err)
 				return
@@ -347,7 +347,7 @@ func Test_txmanager_transaction_concurrent(t *testing.T) {
 			if !ok {
 				t.Error("expected true, got false")
 			}
-			tx, err := txmanager.txStore.GetTX(ctx, txid)
+			tx, err := txManager.txStore.GetTX(ctx, txid)
 			if err != nil {
 				t.Error(err)
 				return
@@ -361,16 +361,16 @@ func Test_txmanager_transaction_concurrent(t *testing.T) {
 	wg.Wait()
 }
 
-func Test_txmanager_transaction_advance_progress(t *testing.T) {
-	txmanager := NewTXManager(newMockTXStore(), WithMonitorTick(100*time.Millisecond))
-	defer txmanager.Stop()
+func Test_tx_manager_transaction_advance_progress(t *testing.T) {
+	txManager := NewTXManager(newMockTXStore(), WithMonitorTick(100*time.Millisecond))
+	defer txManager.Stop()
 
 	componentsCnt := 5
 	componentReqs := make([]*RequestEntity, 0, componentsCnt)
 	ctx := context.Background()
 	for i := range componentsCnt {
 		componentID := strconv.Itoa(i)
-		if err := txmanager.Register(newMockComponent(componentID)); err != nil {
+		if err := txManager.Register(newMockComponent(componentID)); err != nil {
 			t.Error(err)
 			return
 		}
@@ -382,7 +382,7 @@ func Test_txmanager_transaction_advance_progress(t *testing.T) {
 		})
 	}
 
-	txid, ok, err := txmanager.Transaction(ctx, componentReqs...)
+	txid, ok, err := txManager.Transaction(ctx, componentReqs...)
 	if err != nil {
 		t.Error(err)
 		return
@@ -391,7 +391,7 @@ func Test_txmanager_transaction_advance_progress(t *testing.T) {
 	if ok {
 		t.Error("expected false, got true")
 	}
-	tx, err := txmanager.txStore.GetTX(ctx, txid)
+	tx, err := txManager.txStore.GetTX(ctx, txid)
 	if err != nil {
 		t.Error(err)
 		return
@@ -401,7 +401,7 @@ func Test_txmanager_transaction_advance_progress(t *testing.T) {
 	}
 }
 
-func Test_txManager_backOffTick(t *testing.T) {
+func Test_tx_Manager_backOffTick(t *testing.T) {
 	txManager := NewTXManager(newMockTXStore(), WithMonitorTick(time.Second))
 	defer txManager.stop()
 	got := txManager.backOffTick(time.Second)
@@ -419,5 +419,33 @@ func Test_txManager_backOffTick(t *testing.T) {
 	got = txManager.backOffTick(got)
 	if got != 8*time.Second {
 		t.Errorf("expected %v, got %v", 8*time.Second, got)
+	}
+}
+
+type failingSubmitStore struct {
+	TXStore
+	err error
+}
+
+func (s failingSubmitStore) TXSubmit(context.Context, string, bool) error { return s.err }
+
+func TestTransactionReturnsSubmitFailure(t *testing.T) {
+	failure := errors.New("journal unavailable")
+	m := NewTXManager(failingSubmitStore{newMockTXStore(), failure})
+	defer m.Stop()
+	if err := m.Register(newMockComponent("a")); err != nil {
+		t.Fatal(err)
+	}
+	id, ok, err := m.Transaction(t.Context(), &RequestEntity{ComponentID: "a"})
+	if id == "" || ok || !errors.Is(err, failure) {
+		t.Fatalf("id=%q, committed=%v, err=%v", id, ok, err)
+	}
+}
+
+func TestRecoveryRejectsInvalidComponents(t *testing.T) {
+	m := NewTXManager(newMockTXStore())
+	defer m.Stop()
+	if _, err := m.advanceProgress(t.Context(), &Transaction{TXID: "x", Components: []*ComponentTryEntity{nil}}); err == nil {
+		t.Fatal("expected invalid component error")
 	}
 }

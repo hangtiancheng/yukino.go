@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -27,22 +26,14 @@ func Test_blockingLock(t *testing.T) {
 		_ = lock1.Unlock(ctx)
 		_ = lock2.Unlock(ctx)
 	}()
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := lock1.Lock(ctx); err != nil {
-			t.Error(err)
-			return
-		}
-	})
-
-	wg.Go(func() {
-		if err := lock2.Lock(ctx); err != nil {
-			t.Error(err)
-			return
-		}
-	})
-
-	wg.Wait()
+	// Establish ownership before the waiter starts. Otherwise the waiter
+	// can win the race and make the non-blocking first acquisition fail.
+	if err := lock1.Lock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock2.Lock(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Log("success")
 }

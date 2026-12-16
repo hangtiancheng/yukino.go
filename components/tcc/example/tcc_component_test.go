@@ -9,6 +9,7 @@ import (
 	"github.com/hangtiancheng/yukino.go/components/tcc"
 	"github.com/hangtiancheng/yukino.go/components/tcc/example/mocks"
 	"github.com/hangtiancheng/yukino.go/components/tcc/example/pkg"
+	go_redis "github.com/redis/go-redis/v9"
 	"go.uber.org/mock/gomock"
 )
 
@@ -434,5 +435,33 @@ func Test_MockComponent_Cancel(t *testing.T) {
 				t.Errorf("expected ack=%v, got %v", tt.ack, resp.ACK)
 			}
 		})
+	}
+}
+
+func TestEmptyCancelAndInterruptedConfirm(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	client := mocks.NewMockRedisClient(ctrl)
+	lock := mocks.NewMockLock(ctrl)
+	lock.EXPECT().Lock(gomock.Any()).Times(3)
+	lock.EXPECT().Unlock(gomock.Any()).Times(3)
+	c := &MockComponent{id: "a", client: client, lockFactory: func(string, ...redis_lock.LockOption) Lock { return lock }}
+	client.EXPECT().Get(gomock.Any(), pkg.BuildTXKey("a", "empty")).Return("", go_redis.Nil)
+	client.EXPECT().Get(gomock.Any(), pkg.BuildTXDetailKey("a", "empty")).Return("", go_redis.Nil)
+	client.EXPECT().Set(gomock.Any(), pkg.BuildTXKey("a", "empty"), TXCanceled.String()).Return(int64(1), nil)
+	if res, err := c.Cancel(t.Context(), "empty"); err != nil || !res.ACK {
+		t.Fatal(res, err)
+	}
+
+	key := pkg.BuildTXKey("a", "retry")
+	client.EXPECT().Get(gomock.Any(), key).Return(TXTried.String(), nil).Times(2)
+	client.EXPECT().Get(gomock.Any(), pkg.BuildTXDetailKey("a", "retry")).Return("biz", nil).Times(2)
+	client.EXPECT().Get(gomock.Any(), pkg.BuildDataKey("a", "retry", "biz")).Return(DataSuccessful.String(), nil).Times(2)
+	client.EXPECT().Set(gomock.Any(), key, TXConfirmed.String()).Return(int64(0), errors.New("offline"))
+	client.EXPECT().Set(gomock.Any(), key, TXConfirmed.String()).Return(int64(1), nil)
+	if _, err := c.Confirm(t.Context(), "retry"); err == nil {
+		t.Fatal("acknowledged a failed status write")
+	}
+	if res, err := c.Confirm(t.Context(), "retry"); err != nil || !res.ACK {
+		t.Fatal(res, err)
 	}
 }

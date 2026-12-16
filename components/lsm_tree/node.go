@@ -42,11 +42,12 @@ func (n *Node) GetAll() ([]*KV, error) {
 }
 
 func (n *Node) Get(key []byte) ([]byte, bool, error) {
-	if len(n.index) == 0 {
+	// The first entry is a separator with no preceding data block.
+	if len(n.index) < 2 {
 		return nil, false, nil
 	}
 
-	index, ok := n.binarySearchIndex(key, 0, len(n.index)-1)
+	index, ok := n.binarySearchIndex(key, 1, len(n.index)-1)
 	if !ok {
 		return nil, false, nil
 	}

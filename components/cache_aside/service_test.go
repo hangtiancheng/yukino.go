@@ -360,3 +360,15 @@ func TestServiceConcurrentPutGet(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCacheSentinelRoundTrip(t *testing.T) {
+	for _, value := range []string{NullData, NullData + "\x00", NullData + "\x00\x00", NullData + "\x00suffix"} {
+		s := newTestService(newFakeCache(), &fakeDB{rows: map[string]string{"k": value}})
+		for _, hit := range []bool{false, true} {
+			obj := &testObject{key: "k"}
+			if got, err := s.Get(t.Context(), obj); err != nil || got != hit || obj.data != value {
+				t.Fatalf("value %q, hit %t: got %q, %t, %v", value, hit, obj.data, got, err)
+			}
+		}
+	}
+}

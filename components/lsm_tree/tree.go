@@ -26,7 +26,7 @@ type Tree struct {
 
 	nodes [][]*Node
 
-	memCompactC chan *memTableCompactItem
+	memCompactC chan struct{}
 
 	levelCompactC chan int
 
@@ -53,7 +53,7 @@ func NewTree(conf *Config) (*Tree, error) {
 	}
 	t := Tree{
 		conf:          conf,
-		memCompactC:   make(chan *memTableCompactItem),
+		memCompactC:   make(chan struct{}, 1),
 		levelCompactC: make(chan int),
 		stopChan:      make(chan struct{}),
 		levelToSeq:    make([]atomic.Int32, conf.MaxLevel),
@@ -177,34 +177,41 @@ func (t *Tree) refreshMemTableLocked() error {
 		walFile:  t.walFile(),
 		memTable: t.memTable,
 	}
-	t.rOnlyMemTable = append(t.rOnlyMemTable, &oldItem)
-	t.walWriter.Close()
-	go func() {
-		select {
-		case t.memCompactC <- &oldItem:
-		case <-t.stopChan:
-		}
-	}()
-
+	oldWriter := t.walWriter
 	t.memTableIndex++
-	return t.newMemTable()
+	if err := t.newMemTable(); err != nil {
+		t.memTableIndex--
+		return err
+	}
+	t.rOnlyMemTable = append(t.rOnlyMemTable, &oldItem)
+	t.notifyFlush()
+	return oldWriter.Close()
+}
+
+// Notifications may coalesce. The queue under dataLock determines flush order.
+func (t *Tree) notifyFlush() {
+	select {
+	case t.memCompactC <- struct{}{}:
+	default:
+	}
 }
 
 func (t *Tree) levelBinarySearch(level int, key []byte, start, end int) (*Node, bool) {
-	if start > end {
+	// A separator can be smaller than the preceding table's last key.
+	// Locate the first inclusive upper bound before checking the separator.
+	nodes := t.nodes[level]
+	for start <= end {
+		mid := start + (end-start)/2
+		if bytes.Compare(nodes[mid].endKey, key) < 0 {
+			start = mid + 1
+		} else {
+			end = mid - 1
+		}
+	}
+	if start >= len(nodes) || (len(key) > 0 && bytes.Compare(nodes[start].startKey, key) >= 0) {
 		return nil, false
 	}
-
-	mid := start + (end-start)>>1
-	if bytes.Compare(t.nodes[level][mid].endKey, key) < 0 {
-		return t.levelBinarySearch(level, key, mid+1, end)
-	}
-
-	if bytes.Compare(t.nodes[level][mid].startKey, key) >= 0 {
-		return t.levelBinarySearch(level, key, start, mid-1)
-	}
-
-	return t.nodes[level][mid], true
+	return nodes[start], true
 }
 
 func (t *Tree) newMemTable() error {

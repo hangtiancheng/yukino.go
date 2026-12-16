@@ -57,18 +57,34 @@ func (n *Node) run(r *raft) {
 		rd          Ready
 		prevSoft    = r.softState()
 		prevHard    = emptyHardState
-
-		prevLastUnstableI, prevLastUnstableT uint64
-		hasPrevLastUnstableI                 bool
 	)
 
 	for {
-		if advanceChan != nil {
-			readyChan = nil
-		} else if rd = newReady(r, prevSoft, prevHard); rd.containsUpdates() {
-			readyChan = n.readyChan
-		} else {
-			readyChan = nil
+		if advanceChan == nil && readyChan == nil {
+			rd = newReady(r, prevSoft, prevHard)
+			if rd.containsUpdates() {
+				// Persist before exposing messages. A peer may rely on an
+				// acknowledgement as soon as the caller receives Ready.
+				if len(rd.Entries) > 0 {
+					if err := r.raftLog.storage.Append(rd.Entries); err != nil {
+						panic(err)
+					}
+					last := rd.Entries[len(rd.Entries)-1]
+					r.raftLog.stableTo(last.Index, last.Term)
+				}
+				if !IsEmptyHardState(rd.HardState) {
+					if err := r.raftLog.storage.SetHardState(rd.HardState); err != nil {
+						panic(err)
+					}
+					prevHard = rd.HardState
+				}
+				if rd.SoftState != nil {
+					prevSoft = rd.SoftState
+				}
+				r.msgs = nil
+				r.readStates = nil
+				readyChan = n.readyChan
+			}
 		}
 
 		select {
@@ -89,42 +105,10 @@ func (n *Node) run(r *raft) {
 		case <-n.tickChan:
 			r.tick()
 		case readyChan <- rd:
-			if rd.SoftState != nil {
-				prevSoft = rd.SoftState
-			}
-
-			if !IsEmptyHardState(rd.HardState) {
-				prevHard = rd.HardState
-			}
-
-			if len(rd.Entries) > 0 {
-				prevLastUnstableI = rd.Entries[len(rd.Entries)-1].Index
-				prevLastUnstableT = rd.Entries[len(rd.Entries)-1].Term
-				hasPrevLastUnstableI = true
-			}
-
-			r.msgs = nil
-			r.readStates = nil
+			readyChan = nil
 			advanceChan = n.advanceChan
 		case <-advanceChan:
-			if hasPrevLastUnstableI {
-				if err := r.raftLog.storage.Append(rd.Entries); err != nil {
-					panic(err)
-				}
-				r.raftLog.stableTo(prevLastUnstableI, prevLastUnstableT)
-				hasPrevLastUnstableI = false
-			}
-
-			if !IsEmptyHardState(prevHard) {
-				if err := r.raftLog.storage.SetHardState(prevHard); err != nil {
-					panic(err)
-				}
-			}
-
-			if prevHard.CommitIndex != 0 {
-				r.raftLog.appliedTo(prevHard.CommitIndex)
-			}
-
+			r.raftLog.appliedTo(prevHard.CommitIndex)
 			advanceChan = nil
 		}
 	}
@@ -156,8 +140,11 @@ func (n *Node) ReadIndex(ctx context.Context, rctx []byte) error {
 }
 
 func (n *Node) Step(ctx context.Context, message Message) error {
-	if message.Type < MsgApp || message.Type > MsgPreVoteResp {
+	if message.Type < MsgProp || message.Type > MsgPreVoteResp || (message.Type == MsgProp && len(message.Entries) == 0) {
 		return errors.New("invalid remote raft message type")
+	}
+	if message.Term == 0 && message.Type != MsgProp && message.Type != MsgReadIndex {
+		return errors.New("remote raft message has no term")
 	}
 	if message.From == None {
 		return errors.New("remote raft message has no sender")

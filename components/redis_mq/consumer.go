@@ -195,7 +195,12 @@ func (c *Consumer) handlerMsgs(ctx context.Context, msgs []*redis.MsgEntity) {
 			log.ErrorContextf(ctx, "skip message with no message id")
 			continue
 		}
-		if err := c.invoke(ctx, msg); err != nil {
+		if c.opts != nil && c.failureCounts[msg.MsgID] >= c.opts.maxRetryLimit {
+			// Retry the mailbox delivery only once the handler budget is exhausted.
+			continue
+		}
+		payload := *msg
+		if err := invoke(ctx, &payload, c.callbackFunc); err != nil {
 			if c.failureCnts == nil {
 				c.failureCnts = make(map[redis.MsgEntity]int)
 			}
@@ -207,7 +212,8 @@ func (c *Consumer) handlerMsgs(ctx context.Context, msgs []*redis.MsgEntity) {
 			}
 			c.failureCnts[*msg]++
 			c.failureCounts[msg.MsgID]++
-			c.failedMsgs[msg.MsgID] = msg
+			original := *msg
+			c.failedMsgs[msg.MsgID] = &original
 			continue
 		}
 
@@ -241,7 +247,8 @@ func (c *Consumer) deliverDeadLetter(ctx context.Context) {
 			continue
 		}
 
-		if err := c.opts.deadLetterMailbox.Deliver(ctx, msg); err != nil {
+		payload := *msg
+		if err := invoke(ctx, &payload, c.opts.deadLetterMailbox.Deliver); err != nil {
 			log.ErrorContextf(c.ctx, "dead letter deliver failed, msg id: %s, err: %v", msg.MsgID, err)
 			continue
 		}
@@ -279,11 +286,11 @@ func withoutMessageIDs(messages []*redis.MsgEntity, handled map[string]struct{})
 	return filtered
 }
 
-func (c *Consumer) invoke(ctx context.Context, msg *redis.MsgEntity) (err error) {
+func invoke(ctx context.Context, msg *redis.MsgEntity, callback MsgCallback) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("message handler panicked: %v", recovered)
 		}
 	}()
-	return c.callbackFunc(ctx, msg)
+	return callback(ctx, msg)
 }

@@ -60,7 +60,7 @@ func (m *MockComponent) Try(ctx context.Context, req *tcc.TCCReq) (*tcc.TCCResp,
 		return nil, err
 	}
 	defer func() {
-		_ = lock.Unlock(ctx)
+		_ = lock.Unlock(context.WithoutCancel(ctx))
 	}()
 
 	txStatus, err := m.client.Get(ctx, pkg.BuildTXKey(m.id, req.TXID))
@@ -108,7 +108,7 @@ func (m *MockComponent) Confirm(ctx context.Context, txID string) (*tcc.TCCResp,
 		return nil, err
 	}
 	defer func() {
-		_ = lock.Unlock(ctx)
+		_ = lock.Unlock(context.WithoutCancel(ctx))
 	}()
 
 	txStatus, err := m.client.Get(ctx, pkg.BuildTXKey(m.id, txID))
@@ -138,15 +138,19 @@ func (m *MockComponent) Confirm(ctx context.Context, txID string) (*tcc.TCCResp,
 	if err != nil {
 		return nil, err
 	}
-	if dataStatus != DataFrozen.String() {
+	switch dataStatus {
+	case DataFrozen.String():
+		if _, err = m.client.Set(ctx, pkg.BuildDataKey(m.id, txID, bizID), DataSuccessful.String()); err != nil {
+			return nil, err
+		}
+	case DataSuccessful.String():
+		// Retry after the business write succeeded but the status write failed.
+	default:
 		return &res, nil
 	}
-
-	if _, err = m.client.Set(ctx, pkg.BuildDataKey(m.id, txID, bizID), DataSuccessful.String()); err != nil {
+	if _, err = m.client.Set(ctx, pkg.BuildTXKey(m.id, txID), TXConfirmed.String()); err != nil {
 		return nil, err
 	}
-
-	_, _ = m.client.Set(ctx, pkg.BuildTXKey(m.id, txID), TXConfirmed.String())
 
 	res.ACK = true
 	return &res, nil
@@ -158,7 +162,7 @@ func (m *MockComponent) Cancel(ctx context.Context, txID string) (*tcc.TCCResp, 
 		return nil, err
 	}
 	defer func() {
-		_ = lock.Unlock(ctx)
+		_ = lock.Unlock(context.WithoutCancel(ctx))
 	}()
 
 	txStatus, err := m.client.Get(ctx, pkg.BuildTXKey(m.id, txID))
@@ -169,16 +173,20 @@ func (m *MockComponent) Cancel(ctx context.Context, txID string) (*tcc.TCCResp, 
 		return nil, fmt.Errorf("invalid tx status: %s, txid: %s", txStatus, txID)
 	}
 
-	bizID, err := m.client.Get(ctx, pkg.BuildTXDetailKey(m.id, txID))
-	if err != nil {
-		return nil, err
+	if txStatus != TXCanceled.String() {
+		bizID, err := m.client.Get(ctx, pkg.BuildTXDetailKey(m.id, txID))
+		if err == nil {
+			if err = m.client.Del(ctx, pkg.BuildDataKey(m.id, txID, bizID)); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(err, go_redis.Nil) || txStatus == TXTried.String() {
+			return nil, err
+		}
+		// Even an empty cancellation must prevent a delayed Try.
+		if _, err = m.client.Set(ctx, pkg.BuildTXKey(m.id, txID), TXCanceled.String()); err != nil {
+			return nil, err
+		}
 	}
-
-	if err = m.client.Del(ctx, pkg.BuildDataKey(m.id, txID, bizID)); err != nil {
-		return nil, err
-	}
-
-	_, _ = m.client.Set(ctx, pkg.BuildTXKey(m.id, txID), TXCanceled.String())
 
 	return &tcc.TCCResp{
 		ACK:         true,

@@ -64,6 +64,8 @@ func WithHandleMsgsTimeout(timeout time.Duration) ConsumerOption {
 func repairConsumer(opts *ConsumerOptions) {
 	if opts.receiveTimeout <= 0 {
 		opts.receiveTimeout = 2 * time.Second
+	} else if opts.receiveTimeout < time.Millisecond {
+		opts.receiveTimeout = time.Millisecond
 	}
 
 	if opts.maxRetryLimit <= 0 {

@@ -370,7 +370,12 @@ func Test_Tree_Put_WalRotateError(t *testing.T) {
 		t.Error("expect Put to fail when the wal file cannot be created")
 	}
 
-	_ = lsmTree.Put([]byte("key2"), []byte("v2"))
+	if err := os.Rename(path.Join(dir, "walfile-bak"), path.Join(dir, "walfile")); err != nil {
+		t.Fatal(err)
+	}
+	if err := lsmTree.Put([]byte("key2"), []byte("v2")); err != nil {
+		t.Fatalf("write after rotation failure: %v", err)
+	}
 
 	lsmTree.Close()
 }

@@ -17,7 +17,7 @@ type BloomFilter struct {
 }
 
 func NewBloomFilter(m int) (*BloomFilter, error) {
-	if m <= 0 || m > int(^uint(0)>>1)-7 {
+	if m <= 0 || m > int(^uint(0)>>1)-7 || uint64(m) > uint64(^uint32(0)) {
 		return nil, errors.New("m must be positive and fit bitmap sizing")
 	}
 	return &BloomFilter{

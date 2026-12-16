@@ -80,7 +80,7 @@ func (r *RedisDelayQueue) AddTask(ctx context.Context, key string, task *RedisDe
 	_, err = r.redisClient.Eval(ctx, LuaAddTasks, 2, []any{
 		r.getTaskQueueKey(),
 		r.getTaskIndexKey(),
-		executeAt.Unix(),
+		taskScore(executeAt),
 		string(taskBody),
 		key,
 	})
@@ -205,7 +205,7 @@ func (r *RedisDelayQueue) addTaskPreCheck(task *RedisDelayTask) error {
 func (r *RedisDelayQueue) getExecutableTasks(ctx context.Context) ([]*RedisDelayTask, error) {
 	now := time.Now()
 	rawReply, err := r.redisClient.Eval(ctx, LuaZrangeTasks, 2, []any{
-		r.getTaskQueueKey(), r.getTaskIndexKey(), now.Unix(),
+		r.getTaskQueueKey(), r.getTaskIndexKey(), taskScore(now),
 	})
 	if err != nil {
 		return nil, err
@@ -219,7 +219,9 @@ func (r *RedisDelayQueue) getExecutableTasks(ctx context.Context) ([]*RedisDelay
 	tasks := make([]*RedisDelayTask, 0, len(replies))
 	for i := range replies {
 		var task RedisDelayTask
-		if err := json.Unmarshal([]byte(toString(replies[i])), &task); err != nil {
+		decoder := json.NewDecoder(strings.NewReader(toString(replies[i])))
+		decoder.UseNumber()
+		if err := decoder.Decode(&task); err != nil {
 			return nil, fmt.Errorf("unmarshal claimed time wheel task: %w", err)
 		}
 		if task.Key == "" {
@@ -237,6 +239,11 @@ func (r *RedisDelayQueue) getTaskQueueKey() string {
 
 func (r *RedisDelayQueue) getTaskIndexKey() string {
 	return "yukino_time_wheel_task_index:{wheel}"
+}
+
+// Keep existing Unix-second scores readable while retaining subsecond deadlines.
+func taskScore(t time.Time) float64 {
+	return float64(t.Unix()) + float64(t.Nanosecond())/1e9
 }
 
 func toString(v any) string {

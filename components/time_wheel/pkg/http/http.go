@@ -79,10 +79,15 @@ func getCompleteURL(origin string, params map[string]string) string {
 	if len(params) == 0 {
 		return origin
 	}
-	values := url.Values{}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return origin
+	}
+	values := u.Query()
 	for k, v := range params {
 		values.Add(k, v)
 	}
 
-	return fmt.Sprintf("%s?%s", origin, values.Encode())
+	u.RawQuery = values.Encode()
+	return u.String()
 }

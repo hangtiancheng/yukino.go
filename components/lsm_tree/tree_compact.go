@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,8 +26,8 @@ func (t *Tree) compact() {
 		select {
 		case <-t.stopChan:
 			return
-		case memCompactItem := <-t.memCompactC:
-			t.compactMemTable(memCompactItem)
+		case <-t.memCompactC:
+			t.compactMemTable()
 		case level := <-t.levelCompactC:
 			t.compactLevel(level)
 		}
@@ -43,86 +44,52 @@ func (t *Tree) compactLevel(level int) {
 		return
 	}
 
-	seq := t.levelToSeq[level+1].Load() + 1
-	sstWriter, err := NewSSTWriter(t.sstFile(level+1, seq), t.conf)
-	if err != nil {
+	kvs, err := t.pickedNodesToKVs(pickedNodes)
+	if err != nil || len(kvs) == 0 {
 		return
 	}
-	defer func() { _ = sstWriter.Close() }()
 
-	sstLimit := t.conf.SSTSize * uint64(math.Pow10(level+1))
-	pickedKVs, err := t.pickedNodesToKVs(pickedNodes)
-	if err != nil || len(pickedKVs) == 0 {
-		return
-	}
-	for i := range pickedKVs {
-		if sstWriter.Size() > sstLimit {
-			size, blockToFilter, index := sstWriter.Finish()
-			if err := sstWriter.Err(); err != nil {
-				return
+	// Build the entire replacement before changing either searchable level.
+	seq := t.levelToSeq[level+1].Load()
+	limit := t.conf.SSTSize * uint64(math.Pow10(level+1))
+	var outputs []*Node
+	for len(kvs) > 0 {
+		seq++
+		node, n, err := t.writeCompactNode(level+1, seq, kvs, limit)
+		if err != nil {
+			for _, output := range outputs {
+				output.Destroy()
 			}
-			if err := sstWriter.Close(); err != nil {
-				_ = os.Remove(path.Join(t.conf.Dir, t.sstFile(level+1, seq)))
-				return
-			}
-			if err := t.insertNode(level+1, seq, size, blockToFilter, index); err != nil {
-				_ = os.Remove(path.Join(t.conf.Dir, t.sstFile(level+1, seq)))
-				return
-			}
-			seq = t.levelToSeq[level+1].Load() + 1
-			sstWriter, err = NewSSTWriter(t.sstFile(level+1, seq), t.conf)
-			if err != nil {
-				return
-			}
+			return
 		}
-
-		sstWriter.Append(pickedKVs[i].Key, pickedKVs[i].Value)
-		if i == len(pickedKVs)-1 {
-			size, blockToFilter, index := sstWriter.Finish()
-			if err := sstWriter.Err(); err != nil {
-				return
-			}
-			if err := sstWriter.Close(); err != nil {
-				_ = os.Remove(path.Join(t.conf.Dir, t.sstFile(level+1, seq)))
-				return
-			}
-			if err := t.insertNode(level+1, seq, size, blockToFilter, index); err != nil {
-				_ = os.Remove(path.Join(t.conf.Dir, t.sstFile(level+1, seq)))
-				return
-			}
-		}
+		outputs = append(outputs, node)
+		kvs = kvs[n:]
 	}
-
-	t.removeNodes(level, pickedNodes)
-
+	t.replaceNodes(level, pickedNodes, outputs)
 	t.tryTriggerCompact(level + 1)
 }
 
 func (t *Tree) pickCompactNodes(level int) []*Node {
-	startKey := t.nodes[level][0].Start()
-	endKey := t.nodes[level][0].End()
-
-	mid := len(t.nodes[level]) >> 1
-	if bytes.Compare(t.nodes[level][mid].Start(), startKey) < 0 {
-		startKey = t.nodes[level][mid].Start()
-	}
-
-	if bytes.Compare(t.nodes[level][mid].End(), endKey) > 0 {
-		endKey = t.nodes[level][mid].End()
-	}
-
-	var pickedNodes []*Node
-	for i := level + 1; i >= level; i-- {
-		for j := 0; j < len(t.nodes[i]); j++ {
-			if bytes.Compare(endKey, t.nodes[i][j].Start()) < 0 || bytes.Compare(startKey, t.nodes[i][j].End()) > 0 {
-				continue
-			}
-
-			pickedNodes = append(pickedNodes, t.nodes[i][j])
+	// L0 is ordered by age. Always move an oldest prefix, otherwise
+	// an older overlapping table left in L0 can shadow a newer value.
+	source := t.nodes[level][:len(t.nodes[level])/2+1]
+	startKey, endKey := source[0].Start(), source[0].End()
+	for _, node := range source[1:] {
+		if bytes.Compare(node.Start(), startKey) < 0 {
+			startKey = node.Start()
+		}
+		if bytes.Compare(node.End(), endKey) > 0 {
+			endKey = node.End()
 		}
 	}
-
-	return pickedNodes
+	var picked []*Node
+	for _, node := range t.nodes[level+1] {
+		if bytes.Compare(endKey, node.Start()) >= 0 && bytes.Compare(startKey, node.End()) <= 0 {
+			picked = append(picked, node)
+		}
+	}
+	// The source values overwrite the older destination values.
+	return append(picked, source...)
 }
 
 func (t *Tree) pickedNodesToKVs(pickedNodes []*Node) ([]*KV, error) {
@@ -152,23 +119,50 @@ func (t *Tree) pickedNodesToKVs(pickedNodes []*Node) ([]*KV, error) {
 	return kvs, nil
 }
 
-func (t *Tree) removeNodes(level int, nodes []*Node) {
-outer:
-	for k := range nodes {
-		node := nodes[k]
-		for i := level + 1; i >= level; i-- {
-			for j := 0; j < len(t.nodes[i]); j++ {
-				if node != t.nodes[i][j] {
-					continue
-				}
-
-				t.levelLocks[i].Lock()
-				t.nodes[i] = append(t.nodes[i][:j], t.nodes[i][j+1:]...)
-				t.levelLocks[i].Unlock()
-				continue outer
-			}
-		}
+func (t *Tree) writeCompactNode(level int, seq int32, kvs []*KV, limit uint64) (*Node, int, error) {
+	file := t.sstFile(level, seq)
+	w, err := NewSSTWriter(file, t.conf)
+	if err != nil {
+		return nil, 0, err
 	}
+	n := 0
+	for n < len(kvs) && w.Size() <= limit {
+		w.Append(kvs[n].Key, kvs[n].Value)
+		n++
+	}
+	size, filters, index := w.Finish()
+	closeErr := w.Close()
+	if w.Err() != nil {
+		return nil, 0, w.Err()
+	}
+	if closeErr != nil {
+		_ = os.Remove(path.Join(t.conf.Dir, file))
+		return nil, 0, closeErr
+	}
+	reader, err := NewSSTReader(file, t.conf)
+	if err != nil {
+		_ = os.Remove(path.Join(t.conf.Dir, file))
+		return nil, 0, err
+	}
+	return NewNode(t.conf, file, reader, level, seq, size, filters, index), n, nil
+}
+
+func (t *Tree) replaceNodes(level int, nodes, outputs []*Node) {
+	removed := make(map[*Node]bool, len(nodes))
+	for _, node := range nodes {
+		removed[node] = true
+	}
+	dest := level + 1
+	t.levelLocks[level].Lock()
+	t.levelLocks[dest].Lock()
+	for i := level; i <= dest; i++ {
+		t.nodes[i] = slices.DeleteFunc(t.nodes[i], func(n *Node) bool { return removed[n] })
+	}
+	t.nodes[dest] = append(t.nodes[dest], outputs...)
+	slices.SortFunc(t.nodes[dest], func(a, b *Node) int { return bytes.Compare(a.End(), b.End()) })
+	t.levelToSeq[dest].Store(outputs[len(outputs)-1].seq)
+	t.levelLocks[dest].Unlock()
+	t.levelLocks[level].Unlock()
 
 	t.destroyWG.Add(1)
 	go func() {
@@ -179,25 +173,34 @@ outer:
 	}()
 }
 
-func (t *Tree) compactMemTable(memCompactItem *memTableCompactItem) {
-	if err := t.flushMemTable(memCompactItem.memTable); err != nil {
+func (t *Tree) compactMemTable() {
+	t.dataLock.RLock()
+	if len(t.rOnlyMemTable) == 0 {
+		t.dataLock.RUnlock()
+		return
+	}
+	item := t.rOnlyMemTable[0]
+	t.dataLock.RUnlock()
+
+	if err := t.flushMemTable(item.memTable); err != nil {
 		return
 	}
 
 	t.dataLock.Lock()
-	for i := 0; i < len(t.rOnlyMemTable); i++ {
-		if t.rOnlyMemTable[i].memTable != memCompactItem.memTable {
-			continue
-		}
-		t.rOnlyMemTable = t.rOnlyMemTable[i+1:]
-		break
+	t.rOnlyMemTable[0] = nil
+	t.rOnlyMemTable = t.rOnlyMemTable[1:]
+	if len(t.rOnlyMemTable) > 0 {
+		t.notifyFlush()
 	}
 	t.dataLock.Unlock()
 
-	_ = os.Remove(memCompactItem.walFile)
+	_ = os.Remove(item.walFile)
 }
 
 func (t *Tree) flushMemTable(memTable memtable.MemTable) error {
+	if memTable.EntriesCnt() == 0 {
+		return nil
+	}
 	seq := t.levelToSeq[0].Load() + 1
 
 	sstWriter, err := NewSSTWriter(t.sstFile(0, seq), t.conf)
@@ -263,7 +266,7 @@ func (t *Tree) insertNodeWithReader(sstReader *SSTReader, level int, seq int32, 
 
 	t.levelLocks[level].Lock()
 	insertAt := sort.Search(len(t.nodes[level]), func(i int) bool {
-		return bytes.Compare(t.nodes[level][i].Start(), newNode.Start()) > 0
+		return bytes.Compare(t.nodes[level][i].End(), newNode.End()) > 0
 	})
 	t.nodes[level] = append(t.nodes[level], nil)
 	copy(t.nodes[level][insertAt+1:], t.nodes[level][insertAt:])

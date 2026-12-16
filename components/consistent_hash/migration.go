@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 )
 
 type Migrator func(ctx context.Context, dataKeys map[string]struct{}, from, to string) error
@@ -95,128 +96,65 @@ func (c *ConsistentHash) migrateIn(ctx context.Context, virtualScore int32, node
 	return c.getNodeID(nextNodes[0]), nodeID, dataSet, nil
 }
 
-func (c *ConsistentHash) migrateOut(ctx context.Context, virtualScore int32, nodeID string) (from, to string, dataSet map[string]struct{}, err error) {
-	if c.migrator == nil {
-		return
+func (c *ConsistentHash) migrateOut(ctx context.Context, nodeID string, scores []int32) ([]migrationPlan, error) {
+	keys, err := c.hashRing.DataKeys(ctx, nodeID)
+	if err != nil || len(keys) == 0 {
+		return nil, err
 	}
 
-	from = nodeID
-
-	nodes, _err := c.hashRing.Node(ctx, virtualScore)
-	if _err != nil {
-		err = _err
-		return
-	}
-
-	if len(nodes) == 0 {
-		return
-	}
-
-	if c.getNodeID(nodes[0]) != nodeID {
-		return
-	}
-
-	var allDataSet map[string]struct{}
-	if allDataSet, err = c.hashRing.DataKeys(ctx, nodeID); err != nil {
-		return
-	}
-
-	if len(allDataSet) == 0 {
-		return
-	}
-
-	lastScore, _err := c.hashRing.Floor(ctx, c.decreaseScore(virtualScore))
-	if _err != nil {
-		err = _err
-		return
-	}
-
-	var onlyScore bool
-	if lastScore == -1 || lastScore == virtualScore {
-		if len(nodes) == 1 {
-			err = errors.New("no other no")
-			return
+	// Among the departing node's replicas, the clockwise ceiling of any
+	// key it owns is its current replica. Equal scores share one arc.
+	sorted := slices.Clone(scores)
+	slices.Sort(sorted)
+	byScore := make(map[int32]map[string]struct{})
+	for key := range keys {
+		hash, err := c.hashScore(key)
+		if err != nil {
+			return nil, err
 		}
-		onlyScore = true
-	}
-
-	pattern := lastScore > virtualScore
-	if pattern {
-		lastScore -= math.MaxInt32
-	}
-
-	dataSet = make(map[string]struct{})
-	for data := range allDataSet {
-		if onlyScore {
-			dataSet[data] = struct{}{}
-			continue
+		i, _ := slices.BinarySearch(sorted, hash)
+		score := sorted[i%len(sorted)]
+		if byScore[score] == nil {
+			byScore[score] = make(map[string]struct{})
 		}
-		dataScore, scoreErr := c.hashScore(data)
-		if scoreErr != nil {
-			err = scoreErr
-			return
+		byScore[score][key] = struct{}{}
+	}
+
+	var plans []migrationPlan
+	for score, data := range byScore {
+		to, err := c.nextOwner(ctx, score, nodeID)
+		if err != nil {
+			return nil, err
 		}
-		if pattern && dataScore > lastScore+math.MaxInt32 {
-			dataScore -= math.MaxInt32
-		}
-		if dataScore <= lastScore || dataScore > virtualScore {
-			continue
-		}
-		dataSet[data] = struct{}{}
+		plans = append(plans, migrationPlan{from: nodeID, to: to, dataSet: data})
 	}
-
-	if len(nodes) > 1 {
-		to = c.getNodeID(nodes[1])
-		return
-	}
-
-	if to, err = c.getValidNextNode(ctx, virtualScore, nodeID, nil); err != nil {
-		return
-	}
-
-	if to == "" {
-		err = errors.New("no other node")
-	}
-
-	return
+	return plans, nil
 }
 
-func (c *ConsistentHash) getValidNextNode(ctx context.Context, score int32, nodeID string, ranged map[int32]struct{}) (string, error) {
-	nextScore, err := c.hashRing.Ceiling(ctx, c.incrScore(score))
-	if err != nil {
-		return "", err
+// Include collocated replicas, skipping every occurrence of the departing node.
+func (c *ConsistentHash) nextOwner(ctx context.Context, start int32, departing string) (string, error) {
+	score := start
+	seen := make(map[int32]bool)
+	for !seen[score] {
+		seen[score] = true
+		nodes, err := c.hashRing.Node(ctx, score)
+		if err != nil {
+			return "", err
+		}
+		for _, raw := range nodes {
+			if id := c.getNodeID(raw); id != departing {
+				return id, nil
+			}
+		}
+		score, err = c.hashRing.Ceiling(ctx, c.incrScore(score))
+		if err != nil {
+			return "", err
+		}
+		if score == -1 {
+			break
+		}
 	}
-	if nextScore == -1 {
-		return "", nil
-	}
-
-	if _, ok := ranged[nextScore]; ok {
-		return "", nil
-	}
-
-	nextNodes, err := c.hashRing.Node(ctx, nextScore)
-	if err != nil {
-		return "", err
-	}
-
-	if len(nextNodes) == 0 {
-		return "", errors.New("next node empty")
-	}
-
-	if nextNode := c.getNodeID(nextNodes[0]); nextNode != nodeID {
-		return nextNode, nil
-	}
-
-	if len(nextNodes) > 1 {
-		return c.getNodeID(nextNodes[1]), nil
-	}
-
-	if ranged == nil {
-		ranged = make(map[int32]struct{})
-	}
-	ranged[score] = struct{}{}
-
-	return c.getValidNextNode(ctx, nextScore, nodeID, ranged)
+	return "", errors.New("no other node")
 }
 
 func (c *ConsistentHash) incrScore(score int32) int32 {

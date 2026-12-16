@@ -22,10 +22,15 @@ func Test_MockTXStore_Lock(t *testing.T) {
 	mockLock.EXPECT().Lock(gomock.Any()).Return(nil)
 	mockLock.EXPECT().Unlock(gomock.Any()).Return(nil)
 
+	factoryCalls := 0
 	mockTXStore := &MockTXStore{
 		dao:    mocks.NewMockTXRecordDAO(ctrl),
 		client: mocks.NewMockRedisClient(ctrl),
 		lockFactory: func(key string, opts ...redis_lock.LockOption) Lock {
+			factoryCalls++
+			if factoryCalls != 1 {
+				t.Fatal("unlock must reuse the acquired lock token")
+			}
 			return mockLock
 		},
 	}

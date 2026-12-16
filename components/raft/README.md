@@ -38,7 +38,7 @@ A from-scratch Go implementation of the Raft consensus algorithm (leader electio
 ```
 
 - **root package** — the consensus core. Pure state machine, no networking: `raft`, `follower.go`, `candidate.go`, `leader.go`, `log.go`, `progress.go`, `read.go`, `storage.go`, `node.go`, `ready.go`.
-- **`proxy.go`** — the driver. Ticks the node, drains `Ready()`, persists state, applies committed entries, and calls `Advance()`.
+- **`proxy.go`** — the driver. Ticks the node, drains `Ready()`, applies committed entries, and calls `Advance()`.
 - **`kv_store.go`** — the application state machine; consumes `commitC`.
 - **`http_api.go`** — client-facing HTTP surface.
 
@@ -100,10 +100,8 @@ go func() {
 for {
 	select {
 	case <-node.Ready():
-		// 1. persist HardState / ConfState
-		// 2. persist unstable entries
-		// 3. send messages to peers
-		// 4. apply committed entries to your state machine
+		// The node has already persisted entries and HardState.
+		// Send messages to peers and apply committed entries before Advance.
 		node.Advance()
 	}
 }

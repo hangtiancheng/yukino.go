@@ -73,7 +73,7 @@ func (r *raftProxy) listen() {
 
 // applyReady feeds committed entries to the state machine (and membership
 // changes back into the node). Hard state and unstable entries are persisted
-// by the node itself when Advance is called; message transport between
+// by the node before Ready is delivered; message transport between
 // processes is intentionally stubbed in this demo.
 func (r *raftProxy) applyReady(rd raft.Ready) {
 	for _, entry := range rd.CommittedEntries {

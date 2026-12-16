@@ -280,16 +280,21 @@ func (r *raftLog) zeroTermOnErrCompacted(t uint64, err error) uint64 {
 }
 
 func (r *raftLog) maybeAppend(logIndex, logTerm, commitIndex uint64, entries ...Entry) (uint64, bool) {
-	if !r.matchTerm(logIndex, logTerm) {
+	if logIndex > r.lastIndex() || !r.matchTerm(logIndex, logTerm) {
 		return 0, false
 	}
 
+	for i, entry := range entries {
+		if entry.Index != logIndex+uint64(i)+1 || entry.Term == 0 {
+			return 0, false
+		}
+	}
 	lastNewI := logIndex + uint64(len(entries))
 	conflictStart := r.findConflict(entries)
 	switch {
 	case conflictStart == 0:
 	case conflictStart <= r.commitIndex:
-		panic("conflict before commit index")
+		return 0, false
 	default:
 		offset := logIndex + 1
 		r.append(entries[conflictStart-offset:]...)

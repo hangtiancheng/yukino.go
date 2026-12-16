@@ -239,3 +239,60 @@ func Test_Tree_RestoreInsertAtLevelHead(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactionKeepsNewestOverlappingValue(t *testing.T) {
+	conf, err := NewConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := NewTree(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Close()
+	// The third table intersects the first, and also overwrites a key
+	// in the second. Moving it without the second would expose old data.
+	for i, keys := range [][]string{{"a"}, {"z"}, {"a", "z"}, {"b"}, {"c"}, {"d"}} {
+		m := conf.MemTableConstructor()
+		for _, key := range keys {
+			m.Put([]byte(key), []byte{byte(i)})
+		}
+		if err := tree.flushMemTable(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree.compactLevel(0)
+	if got, ok, err := tree.Get([]byte("z")); err != nil || !ok || !bytes.Equal(got, []byte{2}) {
+		t.Fatalf("got %v, %v, %v", got, ok, err)
+	}
+}
+
+func TestEmptyKeySurvivesCompaction(t *testing.T) {
+	conf, err := NewConfig(t.TempDir(), WithSSTDataBlockSize(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := NewTree(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Close()
+	m := conf.MemTableConstructor()
+	m.Put(nil, []byte("first"))
+	m.Put([]byte("a"), []byte("second"))
+	if err := tree.flushMemTable(m); err != nil {
+		t.Fatal(err)
+	}
+	tree.compactLevel(0)
+	if got, ok, err := tree.Get(nil); err != nil || !ok || string(got) != "first" {
+		t.Fatalf("got %q, %v, %v", got, ok, err)
+	}
+}
+
+func TestTruncatedSSTRecordHeader(t *testing.T) {
+	for _, data := range [][]byte{{0}, {0, 1}} {
+		if _, err := (&SSTReader{}).ReadBlockData(data); err == nil {
+			t.Errorf("accepted truncated header %v", data)
+		}
+	}
+}

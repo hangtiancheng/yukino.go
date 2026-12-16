@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-func Test_txmanager_transaction_concurrent_with_monitor(t *testing.T) {
-	txmanager := NewTXManager(newMockTXStore(), WithMonitorTick(5*time.Millisecond))
-	defer txmanager.Stop()
+func Test_tx_manager_transaction_concurrent_with_monitor(t *testing.T) {
+	txManager := NewTXManager(newMockTXStore(), WithMonitorTick(5*time.Millisecond))
+	defer txManager.Stop()
 
 	componentsCnt := 10
 	for i := range componentsCnt {
 		componentID := strconv.Itoa(i)
-		if err := txmanager.Register(newMockComponent(componentID)); err != nil {
+		if err := txManager.Register(newMockComponent(componentID)); err != nil {
 			t.Error(err)
 			return
 		}
@@ -41,7 +41,7 @@ func Test_txmanager_transaction_concurrent_with_monitor(t *testing.T) {
 				})
 			}
 
-			txid, ok, err := txmanager.Transaction(ctx, componentReqs...)
+			txid, ok, err := txManager.Transaction(ctx, componentReqs...)
 			if err != nil {
 				t.Error(err)
 				return
@@ -50,7 +50,7 @@ func Test_txmanager_transaction_concurrent_with_monitor(t *testing.T) {
 				t.Error("expected true, got false")
 				return
 			}
-			tx, err := txmanager.txStore.GetTX(ctx, txid)
+			tx, err := txManager.txStore.GetTX(ctx, txid)
 			if err != nil {
 				t.Error(err)
 				return
@@ -64,23 +64,23 @@ func Test_txmanager_transaction_concurrent_with_monitor(t *testing.T) {
 	wg.Wait()
 }
 
-func Test_txmanager_transaction_mixed_slow_try(t *testing.T) {
-	txmanager := NewTXManager(newMockTXStore(), WithMonitorTick(time.Second))
-	defer txmanager.Stop()
+func Test_tx_manager_transaction_mixed_slow_try(t *testing.T) {
+	txManager := NewTXManager(newMockTXStore(), WithMonitorTick(time.Second))
+	defer txManager.Stop()
 
 	fast := &mockComponent{id: "fast", statusMachine: make(map[string]Status)}
 	slow := &mockComponent{id: "slow", statusMachine: make(map[string]Status)}
-	if err := txmanager.Register(fast); err != nil {
+	if err := txManager.Register(fast); err != nil {
 		t.Error(err)
 		return
 	}
-	if err := txmanager.Register(slow); err != nil {
+	if err := txManager.Register(slow); err != nil {
 		t.Error(err)
 		return
 	}
 
 	ctx := context.Background()
-	txid, ok, err := txmanager.Transaction(ctx,
+	txid, ok, err := txManager.Transaction(ctx,
 		&RequestEntity{ComponentID: "fast"},
 		&RequestEntity{ComponentID: "slow", Request: map[string]any{
 			"hanging_flag": true,
@@ -93,7 +93,7 @@ func Test_txmanager_transaction_mixed_slow_try(t *testing.T) {
 	if ok {
 		t.Error("expected false, got true")
 	}
-	tx, err := txmanager.txStore.GetTX(ctx, txid)
+	tx, err := txManager.txStore.GetTX(ctx, txid)
 	if err != nil {
 		t.Error(err)
 		return
@@ -106,26 +106,26 @@ func Test_txmanager_transaction_mixed_slow_try(t *testing.T) {
 	}
 }
 
-func Test_txmanager_transaction_invalid_args(t *testing.T) {
-	txmanager := NewTXManager(newMockTXStore())
-	defer txmanager.Stop()
+func Test_tx_manager_transaction_invalid_args(t *testing.T) {
+	txManager := NewTXManager(newMockTXStore())
+	defer txManager.Stop()
 
 	ctx := context.Background()
-	if _, _, err := txmanager.Transaction(ctx); err == nil {
+	if _, _, err := txManager.Transaction(ctx); err == nil {
 		t.Error("expected error for empty reqs, got nil")
 	}
 
-	if err := txmanager.Register(newMockComponent("dup")); err != nil {
+	if err := txManager.Register(newMockComponent("dup")); err != nil {
 		t.Error(err)
 		return
 	}
-	if _, _, err := txmanager.Transaction(ctx,
+	if _, _, err := txManager.Transaction(ctx,
 		&RequestEntity{ComponentID: "dup"},
 		&RequestEntity{ComponentID: "dup"},
 	); err == nil {
 		t.Error("expected error for repeated component, got nil")
 	}
-	if _, _, err := txmanager.Transaction(ctx,
+	if _, _, err := txManager.Transaction(ctx,
 		&RequestEntity{ComponentID: "missing"},
 	); err == nil {
 		t.Error("expected error for missing component, got nil")

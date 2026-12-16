@@ -169,10 +169,10 @@ func (t *Tree) restoreMemTable(wals []fs.DirEntry) error {
 		if err != nil {
 			return err
 		}
-		defer walReader.Close()
-
 		memtable := t.conf.MemTableConstructor()
-		if err = walReader.RestoreToMemtable(memtable); err != nil {
+		err = walReader.RestoreToMemtable(memtable)
+		walReader.Close()
+		if err != nil {
 			return err
 		}
 
@@ -192,7 +192,7 @@ func (t *Tree) restoreMemTable(wals []fs.DirEntry) error {
 			t.dataLock.Lock()
 			t.rOnlyMemTable = append(t.rOnlyMemTable, &memTableCompactItem)
 			t.dataLock.Unlock()
-			t.memCompactC <- &memTableCompactItem
+			t.notifyFlush()
 		}
 	}
 	return nil

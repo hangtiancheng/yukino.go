@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"strings"
 	"sync"
+	"time"
 )
 
 type ConsistentHash struct {
@@ -99,51 +99,43 @@ func (c *ConsistentHash) AddNode(ctx context.Context, nodeID string, weight int)
 	var (
 		migrateTasks []migrationPlan
 		addedScores  []int32
-		movedData    []movedDataKeys
 	)
 	for _, virtualNode := range virtualNodes {
 		nodeKey, virtualScore := virtualNode.key, virtualNode.score
 
 		if err := c.hashRing.Add(ctx, virtualScore, nodeKey); err != nil {
-			return c.rollbackAddNode(ctx, nodeID, addedScores, movedData, err)
+			return c.rollbackAddNode(ctx, nodeID, addedScores, err)
 		}
 		addedScores = append(addedScores, virtualScore)
 
 		from, to, dataSet, err := c.migrateIn(ctx, virtualScore, nodeID)
 		if err != nil {
-			return c.rollbackAddNode(ctx, nodeID, addedScores, movedData, err)
+			return c.rollbackAddNode(ctx, nodeID, addedScores, err)
 		}
 
 		if len(dataSet) == 0 || from == to {
 			continue
 		}
-		movedData = append(movedData, movedDataKeys{from: from, to: to, dataKeys: dataSet})
 		migrateTasks = append(migrateTasks, migrationPlan{from: from, to: to, dataSet: dataSet})
 	}
 
-	return c.batchExecuteMigrator(ctx, migrateTasks)
+	if err := c.batchExecuteMigrator(ctx, migrateTasks); err != nil {
+		return c.rollbackAddNode(ctx, nodeID, addedScores, err)
+	}
+	return nil
 }
 
-type movedDataKeys struct {
-	from     string
-	to       string
-	dataKeys map[string]struct{}
-}
-
-// rollbackAddNode undoes a partially applied AddNode on a best-effort basis so
-// the ring never keeps a half-registered node, and the caller can retry.
-func (c *ConsistentHash) rollbackAddNode(ctx context.Context, nodeID string, addedScores []int32, movedData []movedDataKeys, cause error) error {
-	for _, moved := range movedData {
-		_ = c.hashRing.DeleteNodeToDataKeys(ctx, moved.to, moved.dataKeys)
-		_ = c.hashRing.AddNodeToDataKeys(ctx, moved.from, moved.dataKeys)
+func (c *ConsistentHash) rollbackAddNode(ctx context.Context, nodeID string, addedScores []int32, cause error) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	var rollbackErr error
+	for i, score := range addedScores {
+		rollbackErr = errors.Join(rollbackErr, c.hashRing.Rem(cleanup, score, c.getRawNodeKey(nodeID, i)))
 	}
-
-	for i, virtualScore := range addedScores {
-		_ = c.hashRing.Rem(ctx, virtualScore, c.getRawNodeKey(nodeID, i))
+	if rollbackErr == nil {
+		rollbackErr = c.hashRing.DeleteNodeToReplica(cleanup, nodeID)
 	}
-
-	_ = c.hashRing.DeleteNodeToReplica(ctx, nodeID)
-	return fmt.Errorf("add node failed, ring state rolled back: %w", cause)
+	return errors.Join(fmt.Errorf("add node failed: %w", cause), rollbackErr)
 }
 
 func (c *ConsistentHash) RemoveNode(ctx context.Context, nodeID string) error {
@@ -184,6 +176,9 @@ func (c *ConsistentHash) RemoveNode(ctx context.Context, nodeID string) error {
 	if !nodeExist {
 		return errors.New("invalid node id")
 	}
+	if replicas <= 0 || replicas > 1<<20 {
+		return errors.New("invalid virtual node count")
+	}
 	virtualScores := make([]int32, replicas)
 	for i := range replicas {
 		score, err := c.hashScore(c.getRawNodeKey(nodeID, i))
@@ -193,86 +188,73 @@ func (c *ConsistentHash) RemoveNode(ctx context.Context, nodeID string) error {
 		virtualScores[i] = score
 	}
 
-	var migrateTasks []migrationPlan
-	for i, virtualScore := range virtualScores {
-		from, to, dataSet, err := c.migrateOut(ctx, virtualScore, nodeID)
-		if err != nil {
-			// migrateOut already re-assigned the data keys of earlier
-			// replicas; the real data must follow even though the operation
-			// as a whole failed and will be retried.
-			_ = c.batchExecuteMigrator(ctx, migrateTasks)
-			return err
-		}
-
-		nodeKey := c.getRawNodeKey(nodeID, i)
-		if err = c.hashRing.Rem(ctx, virtualScore, nodeKey); err != nil {
-			// migrateOut already re-assigned this replica's data keys, so its
-			// migration must still run even though the removal will be retried.
-			if len(dataSet) > 0 && from != to {
-				migrateTasks = append(migrateTasks, migrationPlan{from: from, to: to, dataSet: dataSet})
-			}
-			_ = c.batchExecuteMigrator(ctx, migrateTasks)
-			return err
-		}
-
-		if len(dataSet) == 0 || from == to {
-			continue
-		}
-		migrateTasks = append(migrateTasks, migrationPlan{from: from, to: to, dataSet: dataSet})
-
+	// Compute each arc against the original ring. Removing a virtual node
+	// during planning would expand the next arc to include its keys again.
+	tasks, err := c.migrateOut(ctx, nodeID, virtualScores)
+	if err != nil {
+		return err
 	}
-
-	// Deregister only after every virtual score is gone: if any step above
-	// failed, the node is still listed and RemoveNode can simply be retried
-	// (migrateOut skips scores a previous attempt already removed).
-	if err = c.hashRing.DeleteNodeToReplica(ctx, nodeID); err != nil {
-		_ = c.batchExecuteMigrator(ctx, migrateTasks)
+	if err = c.batchExecuteMigrator(ctx, tasks); err != nil {
 		return err
 	}
 
-	return c.batchExecuteMigrator(ctx, migrateTasks)
+	// Keep the registration until every idempotent removal has succeeded.
+	for i, score := range virtualScores {
+		if err = c.hashRing.Rem(ctx, score, c.getRawNodeKey(nodeID, i)); err != nil {
+			return err
+		}
+	}
+	return c.hashRing.DeleteNodeToReplica(ctx, nodeID)
 }
 
-func (c *ConsistentHash) batchExecuteMigrator(ctx context.Context, migrateTasks []migrationPlan) error {
-	type taskResult struct {
-		index int
-		err   error
-	}
+func (c *ConsistentHash) runMigration(ctx context.Context, plan migrationPlan) (err error) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = fmt.Errorf("migration task panicked: %v", fault)
+		}
+	}()
+	return c.migrator(ctx, cloneDataSet(plan.dataSet), plan.from, plan.to)
+}
+
+func (c *ConsistentHash) batchExecuteMigrator(ctx context.Context, tasks []migrationPlan) error {
+	taskErrors := make([]error, len(tasks))
 	var wg sync.WaitGroup
-	results := make(chan taskResult, len(migrateTasks))
-	for i, migrateTask := range migrateTasks {
-		i, migrateTask := i, migrateTask
-		wg.Add(1)
-		go func() {
-			var taskErr error
-			defer func() {
-				if fault := recover(); fault != nil {
-					slog.Error("migration task panicked", "panic", fault)
-					taskErr = fmt.Errorf("migration task panicked: %v", fault)
-				}
-				results <- taskResult{index: i, err: taskErr}
-				wg.Done()
-			}()
-			taskErr = c.migrator(ctx, cloneDataSet(migrateTask.dataSet), migrateTask.from, migrateTask.to)
-		}()
+	for i, task := range tasks {
+		wg.Go(func() { taskErrors[i] = c.runMigration(ctx, task) })
 	}
 	wg.Wait()
-	close(results)
-	taskErrors := make([]error, len(migrateTasks))
-	for result := range results {
-		taskErrors[result.index] = result.err
+
+	err := errors.Join(taskErrors...)
+	indexed := 0
+	if err == nil {
+		for _, task := range tasks {
+			if err = c.transferDataKeys(ctx, task); err != nil {
+				break
+			}
+			indexed++
+		}
 	}
-	var migrationErr error
-	for i, migrateTask := range migrateTasks {
+	if err == nil {
+		return nil
+	}
+
+	// Restore completed moves while the ring lock is held. A callback that
+	// returned an error is responsible for its own partial writes.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	for i, task := range tasks {
 		if taskErrors[i] != nil {
-			migrationErr = errors.Join(migrationErr, taskErrors[i])
 			continue
 		}
-		if err := c.transferDataKeys(ctx, migrateTask); err != nil {
-			migrationErr = errors.Join(migrationErr, err)
+		reverse := migrationPlan{from: task.to, to: task.from, dataSet: task.dataSet}
+		if revertErr := c.runMigration(cleanup, reverse); revertErr != nil {
+			err = errors.Join(err, fmt.Errorf("undo migration: %w", revertErr))
+		}
+		if i < indexed {
+			err = errors.Join(err, c.transferDataKeys(cleanup, reverse))
 		}
 	}
-	return migrationErr
+	return err
 }
 
 func cloneDataSet(dataSet map[string]struct{}) map[string]struct{} {

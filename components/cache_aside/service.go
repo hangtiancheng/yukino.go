@@ -3,6 +3,7 @@ package cache_aside
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -87,8 +88,8 @@ func (s *Service) Get(ctx context.Context, obj Object) (useCache bool, err error
 		if v == NullData {
 			return true, ErrorDataNotExist
 		}
-		if v == NullData+"\x00" {
-			v = NullData
+		if strings.TrimRight(v, "\x00") == NullData {
+			v = v[:len(v)-1]
 		}
 		return true, obj.Read(v)
 	}
@@ -111,7 +112,8 @@ func (s *Service) Get(ctx context.Context, obj Object) (useCache bool, err error
 	if err != nil {
 		return false, err
 	}
-	if v == NullData {
+	// Escape the sentinel and every possible escaped form of it.
+	if strings.TrimRight(v, "\x00") == NullData {
 		v += "\x00"
 	}
 	if ok, err := s.cache.PutWhenEnable(ctx, key, v, s.opts.CacheExpireSeconds()); err != nil {

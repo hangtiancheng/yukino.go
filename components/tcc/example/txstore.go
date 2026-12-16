@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/hangtiancheng/yukino.go/components/redis_lock"
@@ -18,6 +19,8 @@ type MockTXStore struct {
 	client      RedisClient
 	dao         TXRecordDAO
 	lockFactory LockFactory
+	lockMu      sync.Mutex
+	monitorLock Lock
 }
 
 func NewMockTXStore(dao TXRecordDAO, client *redis_lock.Client) *MockTXStore {
@@ -72,14 +75,9 @@ func (m *MockTXStore) GetHangingTXs(ctx context.Context) ([]*tcc.Transaction, er
 
 	txs := make([]*tcc.Transaction, 0, len(records))
 	for _, record := range records {
-		componentTryStatuses := make(map[string]*example_dao.ComponentTryStatus)
-		_ = json.Unmarshal([]byte(record.ComponentTryStatuses), &componentTryStatuses)
-		components := make([]*tcc.ComponentTryEntity, 0, len(componentTryStatuses))
-		for _, component := range componentTryStatuses {
-			components = append(components, &tcc.ComponentTryEntity{
-				ComponentID: component.ComponentID,
-				TryStatus:   tcc.ComponentTryStatus(component.TryStatus),
-			})
+		components, err := decodeComponents(record.ComponentTryStatuses)
+		if err != nil {
+			return nil, err
 		}
 
 		txs = append(txs, &tcc.Transaction{
@@ -94,12 +92,31 @@ func (m *MockTXStore) GetHangingTXs(ctx context.Context) ([]*tcc.Transaction, er
 }
 
 func (m *MockTXStore) Lock(ctx context.Context, expireDuration time.Duration) error {
-	lock := m.lockFactory(pkg.BuildTXRecordLockKey(), redis_lock.WithExpireSeconds(int64(expireDuration.Seconds())))
-	return lock.Lock(ctx)
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	if m.monitorLock != nil {
+		return redis_lock.ErrAlreadyHeld
+	}
+	if expireDuration <= 0 {
+		return errors.New("invalid monitor lock duration")
+	}
+	seconds := int64((expireDuration-1)/time.Second) + 1
+	lock := m.lockFactory(pkg.BuildTXRecordLockKey(), redis_lock.WithExpireSeconds(seconds))
+	if err := lock.Lock(ctx); err != nil {
+		return err
+	}
+	m.monitorLock = lock
+	return nil
 }
 
 func (m *MockTXStore) Unlock(ctx context.Context) error {
-	lock := m.lockFactory(pkg.BuildTXRecordLockKey())
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	lock := m.monitorLock
+	if lock == nil {
+		return redis_lock.ErrLockLost
+	}
+	m.monitorLock = nil
 	return lock.Unlock(ctx)
 }
 
@@ -138,15 +155,9 @@ func (m *MockTXStore) GetTX(ctx context.Context, txID string) (*tcc.Transaction,
 		return nil, errors.New("get tx failed")
 	}
 
-	componentTryStatuses := make(map[string]*example_dao.ComponentTryStatus)
-	_ = json.Unmarshal([]byte(records[0].ComponentTryStatuses), &componentTryStatuses)
-
-	components := make([]*tcc.ComponentTryEntity, 0, len(componentTryStatuses))
-	for _, tryItem := range componentTryStatuses {
-		components = append(components, &tcc.ComponentTryEntity{
-			ComponentID: tryItem.ComponentID,
-			TryStatus:   tcc.ComponentTryStatus(tryItem.TryStatus),
-		})
+	components, err := decodeComponents(records[0].ComponentTryStatuses)
+	if err != nil {
+		return nil, err
 	}
 	return &tcc.Transaction{
 		TXID:       txID,
@@ -162,4 +173,22 @@ type TXRecordDAO interface {
 	UpdateComponentStatus(ctx context.Context, id uint, componentID string, status string) error
 	UpdateTXRecord(ctx context.Context, record *example_dao.TXRecordPO) error
 	LockAndDo(ctx context.Context, id uint, do func(ctx context.Context, dao example_dao.TXRecordUpdater, record *example_dao.TXRecordPO) error) error
+}
+
+func decodeComponents(raw string) ([]*tcc.ComponentTryEntity, error) {
+	var statuses map[string]*example_dao.ComponentTryStatus
+	if err := json.Unmarshal([]byte(raw), &statuses); err != nil {
+		return nil, err
+	}
+	if len(statuses) == 0 {
+		return nil, errors.New("empty transaction components")
+	}
+	components := make([]*tcc.ComponentTryEntity, 0, len(statuses))
+	for id, item := range statuses {
+		if item == nil || id == "" || item.ComponentID != id {
+			return nil, errors.New("invalid transaction component")
+		}
+		components = append(components, &tcc.ComponentTryEntity{ComponentID: id, TryStatus: tcc.ComponentTryStatus(item.TryStatus)})
+	}
+	return components, nil
 }

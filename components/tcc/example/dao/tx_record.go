@@ -46,11 +46,13 @@ func (t *TXRecordDAO) GetTXRecords(ctx context.Context, opts ...QueryOption) ([]
 	}
 
 	var records []*TXRecordPO
-	return records, db.Scan(&records).Error
+	err := db.Scan(&records).Error
+	return records, err
 }
 
 func (t *TXRecordDAO) CreateTXRecord(ctx context.Context, record *TXRecordPO) (uint, error) {
-	return record.ID, t.db.WithContext(ctx).Model(&TXRecordPO{}).Create(record).Error
+	err := t.db.WithContext(ctx).Model(&TXRecordPO{}).Create(record).Error
+	return record.ID, err
 }
 
 func (t *TXRecordDAO) UpdateComponentStatus(ctx context.Context, id uint, componentID string, status string) error {
@@ -61,7 +63,7 @@ func (t *TXRecordDAO) UpdateComponentStatus(ctx context.Context, id uint, compon
 		}
 
 		componentStatus, ok := statuses[componentID]
-		if !ok {
+		if !ok || componentStatus == nil {
 			return fmt.Errorf("invalid component: %s in txid: %d", componentID, id)
 		}
 		if componentStatus.TryStatus == status {

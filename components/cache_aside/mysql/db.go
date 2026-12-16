@@ -3,9 +3,9 @@ package mysql
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/hangtiancheng/yukino.go/components/cache_aside"
 )
@@ -36,8 +36,10 @@ func (d *DB) Put(ctx context.Context, obj cache_aside.Object) error {
 		return nil
 	}
 
-	if IsDuplicateEntryErr(err) {
-		return db.WithContext(ctx).Where(fmt.Sprintf("`%s` = ?", obj.KeyColumn()), obj.Key()).Updates(obj).Error
+	if IsDuplicateEntryErr(err) || errors.Is(err, gorm.ErrDuplicatedKey) {
+		// Put replaces the object, including zero-valued business fields.
+		return db.WithContext(ctx).Where(clause.Eq{Column: clause.Column{Name: obj.KeyColumn()}, Value: obj.Key()}).
+			Select("*").Omit("CreatedAt", clause.Associations).Updates(obj).Error
 	}
 	return err
 }
@@ -49,7 +51,7 @@ func (d *DB) Get(ctx context.Context, obj cache_aside.Object) error {
 		db = db.Table(tableInst.TableName())
 	}
 
-	err := db.WithContext(ctx).Where(fmt.Sprintf("`%s` = ?", obj.KeyColumn()), obj.Key()).First(obj).Error
+	err := db.WithContext(ctx).Where(clause.Eq{Column: clause.Column{Name: obj.KeyColumn()}, Value: obj.Key()}).First(obj).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return cache_aside.ErrorDBMiss
 	}

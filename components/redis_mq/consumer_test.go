@@ -280,3 +280,27 @@ func TestConsumerPanicBecomesRetryableFailure(t *testing.T) {
 		t.Fatal("panic must keep the message retryable")
 	}
 }
+
+func TestDeadLetterKeepsOriginalMessageAndStopsRetries(t *testing.T) {
+	f := newFakeRedis(t)
+	mb := newRecordMailbox(errors.New("offline"))
+	calls := 0
+	c := newManualConsumer(t, f.client(), func(_ context.Context, m *MsgEntity) error {
+		calls++
+		m.MsgID, m.Val = "wrong", "changed"
+		return errors.New("failed")
+	}, WithMaxRetryLimit(1), WithDeadLetterMailbox(mb))
+	defer c.stop()
+	original := redis.MsgEntity{MsgID: "1-0", Key: "key", Val: "value"}
+	for range 2 {
+		msg := original
+		c.handlerMsgs(t.Context(), []*MsgEntity{&msg})
+		c.deliverDeadLetter(t.Context())
+	}
+	if calls != 1 {
+		t.Errorf("handler called %d times", calls)
+	}
+	if got := mb.delivered(); len(got) != 2 || *got[0] != original || *got[1] != original {
+		t.Fatalf("wrong dead letters: %+v", got)
+	}
+}

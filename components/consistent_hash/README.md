@@ -119,10 +119,10 @@ type Migrator func(ctx context.Context, dataKeys map[string]struct{}, from, to s
 
 1. `AddNode` acquires the global lock and rejects duplicates.
 2. For each virtual node it computes `nodeID_i`'s score and inserts it on the ring.
-3. `migrateIn` looks at the ring predecessor, reads its tracked data keys, and selects those now falling inside the new node's arc.
-4. Ownership indexes are updated atomically with the ring insertion.
-5. `RemoveNode` does the mirror image via `migrateOut`, walking successor nodes until it finds a different owner.
-6. All migration callbacks are batched and executed concurrently — with `recover()` per task — after the ring state is consistent.
+3. For each new arc, the successor supplies the keys that now belong to the new node.
+4. Removal groups keys by their current replica before changing the ring. Each group moves to the first remaining owner clockwise.
+5. The callbacks run concurrently. Ownership indexes change only after all callbacks succeed.
+6. If a batch fails, the ring attempts to reverse successful moves by calling the migrator with the endpoints swapped. Migrators must handle retries and clean up their own partial writes on error. Rollback errors are returned to the caller.
 
 > [!NOTE]
 > Wrap-around arcs are handled explicitly. A virtual node with a low score can own the segment that crosses `MaxInt32 → 0`; the code normalizes with signed 32-bit arithmetic instead of assuming a monotonic ring.

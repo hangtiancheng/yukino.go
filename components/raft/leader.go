@@ -18,7 +18,12 @@ func (r *raft) becomeLeader() {
 		r.prs[id] = &Progress{Next: lastIndex + 1}
 	}
 
-	r.appendEntry([]Entry{{Data: nil}}...)
+	pending, err := r.raftLog.entries(r.raftLog.applyIndex + 1)
+	if err != nil {
+		panic(err)
+	}
+	r.pendingConf = numOfPendingConf(pending) > 0
+	r.appendEntry(Entry{})
 }
 
 func stepLeader(r *raft, m Message) {
@@ -63,6 +68,7 @@ func stepLeader(r *raft, m Message) {
 			readIndex := r.raftLog.commitIndex
 			ctx := m.Entries[0].Data
 			if r.readOnly.addRequest(string(ctx), readIndex, m) {
+				r.readOnly.recvAck(string(ctx), r.id)
 				r.broadcastHeartbeatWithCtx(ctx)
 			}
 		} else {
@@ -93,6 +99,9 @@ func stepLeader(r *raft, m Message) {
 		}
 
 	case MsgHeartbeatResp:
+		if pr.Match < r.raftLog.lastIndex() {
+			r.sendAppend(m.From)
+		}
 		if len(r.readOnly.readIndexQueue) == 0 {
 			return
 		}
@@ -123,6 +132,10 @@ func stepLeader(r *raft, m Message) {
 }
 
 func (r *raft) broadcastHeartbeat() {
+	if queue := r.readOnly.readIndexQueue; len(queue) > 0 {
+		r.broadcastHeartbeatWithCtx([]byte(queue[len(queue)-1]))
+		return
+	}
 	r.broadcastHeartbeatWithCtx(nil)
 }
 

@@ -196,11 +196,8 @@ func (s *SSTReader) readFilter(block []byte) (map[uint64][]byte, error) {
 	blockToFilter := make(map[uint64][]byte)
 	buf := bytes.NewBuffer(block)
 	var prevKey []byte
-	for {
+	for buf.Len() > 0 {
 		key, value, err := s.ReadRecord(prevKey, buf)
-		if errors.Is(err, io.EOF) {
-			break
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -223,11 +220,8 @@ func (s *SSTReader) readIndex(block []byte) ([]*Index, error) {
 	)
 
 	buf := bytes.NewBuffer(block)
-	for {
+	for buf.Len() > 0 {
 		key, value, err := s.ReadRecord(prevKey, buf)
-		if errors.Is(err, io.EOF) {
-			break
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -256,11 +250,8 @@ func (s *SSTReader) ReadBlockData(block []byte) ([]*KV, error) {
 	buf := bytes.NewBuffer(block)
 	var data []*KV
 
-	for {
+	for buf.Len() > 0 {
 		key, value, err := s.ReadRecord(prevKey, buf)
-		if errors.Is(err, io.EOF) {
-			break
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -281,11 +272,17 @@ func (s *SSTReader) ReadRecord(prevKey []byte, buf *bytes.Buffer) (key, value []
 	}
 
 	keyLen, err := binary.ReadUvarint(buf)
+	if err == io.EOF {
+		return nil, nil, io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 
 	valLen, err := binary.ReadUvarint(buf)
+	if err == io.EOF {
+		return nil, nil, io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return nil, nil, err
 	}

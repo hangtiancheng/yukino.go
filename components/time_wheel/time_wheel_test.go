@@ -1,6 +1,7 @@
 package time_wheel
 
 import (
+	"container/list"
 	"context"
 	"fmt"
 	"runtime"
@@ -211,4 +212,31 @@ func Test_RedisDelayQueue(t *testing.T) {
 
 	<-time.After(5 * time.Second)
 	t.Log("ok")
+}
+
+func TestWheelCatchesUpDroppedTicks(t *testing.T) {
+	start := time.Unix(100, 0)
+	w := &TimeWheel{interval: time.Second, nextTick: start, slots: []*list.List{list.New(), list.New()}, keyToETask: make(map[string]*list.Element)}
+	fired := make(chan string, 2)
+	for key, delay := range map[string]time.Duration{"due": 3 * time.Second, "later": 6 * time.Second} {
+		w.addTask(&taskElement{key: key, executeAt: start.Add(delay), task: func() { fired <- key }})
+	}
+	w.tick(start.Add(5 * time.Second))
+	w.taskWG.Wait()
+	if len(fired) != 1 || <-fired != "due" {
+		t.Fatal("missed a due task or dispatched a future task")
+	}
+	w.tick(start.Add(6 * time.Second))
+	w.taskWG.Wait()
+	if len(fired) != 1 || <-fired != "later" {
+		t.Fatal("future task was delayed")
+	}
+}
+
+func TestTaskScoreRetainsSubsecondDeadline(t *testing.T) {
+	now := time.Unix(1700000000, 100000000)
+	deadline := now.Add(500 * time.Millisecond)
+	if taskScore(now) >= taskScore(deadline) || taskScore(deadline) >= float64(now.Unix()+1) {
+		t.Fatalf("invalid scores %v, %v", taskScore(now), taskScore(deadline))
+	}
 }

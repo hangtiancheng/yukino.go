@@ -80,10 +80,27 @@ func (r *RedisLock) lockWithToken(ctx context.Context, token string) (err error)
 	if r.token != "" && time.Now().Before(r.validUntil) {
 		return ErrAlreadyHeld
 	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	attemptCtx := ctx
+	if r.isBlock {
+		if r.blockWaitingSeconds <= 0 || r.blockWaitingSeconds > math.MaxInt64/int64(time.Second) {
+			return errors.New("blocking wait must fit a positive time.Duration")
+		}
+		var cancel context.CancelFunc
+		attemptCtx, cancel = context.WithTimeout(ctx, time.Duration(r.blockWaitingSeconds)*time.Second)
+		defer cancel()
+	}
 	r.stopWatchDog()
 	r.held = false
 	r.token = token
 	defer func() {
+		if err == ErrLockAcquiredByOthers {
+			// SET NX definitively declined the write. There is no lease to clean up.
+			r.token = ""
+			return
+		}
 		if err != nil {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
 			defer cancel()
@@ -101,18 +118,6 @@ func (r *RedisLock) lockWithToken(ctx context.Context, token string) (err error)
 		r.held = true
 		r.watchDog(ctx)
 	}()
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	attemptCtx := ctx
-	if r.isBlock {
-		if r.blockWaitingSeconds <= 0 || r.blockWaitingSeconds > math.MaxInt64/int64(time.Second) {
-			return errors.New("blocking wait must fit a positive time.Duration")
-		}
-		var cancel context.CancelFunc
-		attemptCtx, cancel = context.WithTimeout(ctx, time.Duration(r.blockWaitingSeconds)*time.Second)
-		defer cancel()
-	}
 	err = r.tryLock(attemptCtx)
 	if err != nil && r.isBlock && IsRetryableErr(err) {
 		err = r.blockingLock(attemptCtx)

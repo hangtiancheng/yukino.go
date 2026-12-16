@@ -58,17 +58,15 @@ func newRaft(conf *Config) *raft {
 		r.prs[peer] = &Progress{Next: 1}
 	}
 
+	r.raftLog.commitTo(hs.CommitIndex)
 	r.raftLog.appliedTo(conf.Applied)
-
-	if hs.CommitIndex > r.raftLog.commitIndex {
-		r.raftLog.commitIndex = hs.CommitIndex
-	}
 
 	term := hs.Term
 	if term == 0 {
 		term = 1
 	}
 	r.becomeFollower(term, None)
+	r.Vote = hs.Vote
 
 	return &r
 }
@@ -77,9 +75,9 @@ func (r *raft) Step(m Message) error {
 	switch {
 	case m.Term == 0:
 	case m.Term > r.Term:
-		lead := m.From
-		if m.Type == MsgVote || m.Type == MsgPreVote {
-			lead = None
+		lead := None
+		if m.Type == MsgApp || m.Type == MsgHeartbeat {
+			lead = m.From
 		}
 
 		if m.Type != MsgPreVote && (m.Type != MsgPreVoteResp || m.Reject) {
@@ -119,11 +117,12 @@ func (r *raft) Step(m Message) error {
 	case MsgVote, MsgPreVote:
 		if r.raftLog.isUpToDate(m.LogIndex, m.LogTerm) && (r.Vote == None || m.Term > r.Term || m.From == r.Vote) {
 			if m.Type == MsgVote {
+				r.electionElapsed = 0
 				r.Vote = m.From
 				r.send(Message{Type: MsgVoteResp, To: m.From})
 				break
 			}
-			r.send(Message{Type: MsgPreVoteResp, To: m.From})
+			r.send(Message{Type: MsgPreVoteResp, To: m.From, Term: m.Term})
 			break
 		}
 		if m.Type == MsgVote {
@@ -149,6 +148,7 @@ func (r *raft) reset(term uint64) {
 	r.heartbeatElapsed = 0
 	r.votes = make(map[uint64]bool)
 	r.pendingConf = false
+	r.readOnly = newReadOnly()
 	r.resetRandomizedElectionTimeout()
 }
 
@@ -219,11 +219,15 @@ func (r *raft) send(m Message) {
 	if m.From == None {
 		m.From = r.id
 	}
-	// Vote requests carry the term campaign picked (r.Term+1 for a pre-vote,
-	// the already-incremented r.Term for a real vote); overwriting it would
-	// defeat the pre-vote mechanism. Everything else is stamped with the
-	// current term.
-	if m.Type != MsgProp && m.Type != MsgReadIndex && m.Type != MsgVote && m.Type != MsgPreVote {
+	switch m.Type {
+	case MsgProp, MsgReadIndex, MsgVote, MsgPreVote:
+		// Preserve forwarded requests and the term chosen by campaign.
+	case MsgPreVoteResp:
+		// Grants echo the proposed term even when this voter lags behind.
+		if m.Reject {
+			m.Term = r.Term
+		}
+	default:
 		m.Term = r.Term
 	}
 

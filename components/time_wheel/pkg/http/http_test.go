@@ -11,6 +11,7 @@ func Test_getCompleteURL(t *testing.T) {
 	}{
 		{"no params", "http://x.com/api", nil, "http://x.com/api"},
 		{"empty params", "http://x.com/api", map[string]string{}, "http://x.com/api"},
+		{"existing query", "http://x.com/api?a=1#frag", map[string]string{"b": "2"}, "http://x.com/api?a=1&b=2#frag"},
 		{"simple params", "http://x.com/api", map[string]string{"a": "1", "b": "2"}, "http://x.com/api?a=1&b=2"},
 		{"params needing escaping", "http://x.com/api", map[string]string{"q": "hello world"}, "http://x.com/api?q=hello+world"},
 	}

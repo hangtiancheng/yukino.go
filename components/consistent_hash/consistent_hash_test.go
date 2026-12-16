@@ -239,3 +239,88 @@ func TestConsistentHash_concurrent(t *testing.T) {
 		t.Fatalf("nodes after churn = %v, want only the seed", nodes)
 	}
 }
+
+func TestRemoveAdjacentReplicasOnce(t *testing.T) {
+	for _, second := range []int32{100, 200} {
+		rec := &recordingMigrator{}
+		ring := local.NewSkiplistHashRing()
+		ch := NewConsistentHash(ring, newStubEncryptor(map[string]int32{"a_0": 100, "a_1": second, "b_0": 300, "b_1": 400, "key": 80}), rec.migrate, WithReplicas(2))
+		ctx := t.Context()
+		for _, id := range []string{"a", "b"} {
+			if err := ch.AddNode(ctx, id, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if id, err := ch.GetNode(ctx, "key"); err != nil || id != "a" {
+			t.Fatal(id, err)
+		}
+		if err := ch.RemoveNode(ctx, "a"); err != nil {
+			t.Fatal(err)
+		}
+		if calls := rec.callsSince(0); len(calls) != 1 || calls[0].to != "b" {
+			t.Fatalf("score %d: calls %+v", second, calls)
+		}
+	}
+}
+
+func TestRemoveRetryAfterMigratorFailure(t *testing.T) {
+	fail := true
+	ring := local.NewSkiplistHashRing()
+	ch := NewConsistentHash(ring, newStubEncryptor(map[string]int32{"a_0": 100, "b_0": 200, "key": 80}), func(context.Context, map[string]struct{}, string, string) error {
+		if fail {
+			return fmt.Errorf("unavailable")
+		}
+		return nil
+	}, WithReplicas(1))
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		if err := ch.AddNode(ctx, id, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, err := ch.GetNode(ctx, "key"); err != nil || id != "a" {
+		t.Fatal(id, err)
+	}
+	if err := ch.RemoveNode(ctx, "a"); err == nil {
+		t.Fatal("missing migration error")
+	}
+	if id, err := ch.GetNode(ctx, "key"); err != nil || id != "a" {
+		t.Fatalf("owner after failure: %q, %v", id, err)
+	}
+	fail = false
+	if err := ch.RemoveNode(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := ring.DataKeys(ctx, "b"); err != nil || len(keys) != 1 {
+		t.Fatalf("keys after retry: %v %v", keys, err)
+	}
+}
+
+func TestFailedAddCompensatesSuccessfulMoves(t *testing.T) {
+	ctx := t.Context()
+	ring := local.NewSkiplistHashRing()
+	rec := &recordingMigrator{}
+	ch := NewConsistentHash(ring, newStubEncryptor(map[string]int32{"a_0": 100, "a_1": 300, "b_0": 50, "b_1": 250, "x": 40, "y": 210}), func(ctx context.Context, keys map[string]struct{}, from, to string) error {
+		if _, ok := keys["y"]; ok {
+			return fmt.Errorf("move failed")
+		}
+		return rec.migrate(ctx, keys, from, to)
+	}, WithReplicas(2))
+	if err := ch.AddNode(ctx, "a", 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"x", "y"} {
+		if _, err := ch.GetNode(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ch.AddNode(ctx, "b", 1); err == nil {
+		t.Fatal("missing callback error")
+	}
+	if calls := rec.callsSince(0); len(calls) != 2 || calls[0].to != "b" || calls[1].to != "a" {
+		t.Fatalf("moves: %+v", calls)
+	}
+	if nodes, err := ring.Nodes(ctx); err != nil || len(nodes) != 1 || nodes["a"] != 2 {
+		t.Fatalf("nodes: %v, %v", nodes, err)
+	}
+}
