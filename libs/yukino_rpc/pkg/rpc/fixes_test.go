@@ -216,3 +216,53 @@ func TestInvokeAsyncCancellationAfterSend(t *testing.T) {
 		t.Fatalf("future error = %v", err)
 	}
 }
+
+type waitingService struct {
+	started chan struct{}
+	done    chan struct{}
+	stop    chan struct{}
+}
+
+func (s *waitingService) Wait(req *streamRequest, stream ServerStream) error {
+	close(s.started)
+	select {
+	case <-stream.Context().Done():
+		close(s.done)
+	case <-s.stop:
+	}
+	return nil
+}
+
+func TestStreamContextCanceledOnDisconnect(t *testing.T) {
+	addr, s := startFixServer(t)
+	defer s.Stop()
+	service := &waitingService{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+	defer close(service.stop)
+	s.Register("Waiting", service)
+	c, err := Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.NewStream(t.Context(), "Waiting", "Wait", &streamRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-service.started:
+	case <-time.After(time.Second):
+		t.Fatal("stream did not start")
+	}
+	c.Close()
+	select {
+	case <-service.done:
+	case <-time.After(time.Second):
+		t.Fatal("server stream context still active after client disconnect")
+	}
+}
+
+func TestDialRejectsInvalidTimeout(t *testing.T) {
+	if c, err := Dial("localhost:1", WithTimeout(0)); err == nil {
+		c.Close()
+		t.Fatal("zero timeout accepted")
+	}
+}

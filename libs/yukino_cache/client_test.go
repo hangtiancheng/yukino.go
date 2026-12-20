@@ -87,3 +87,25 @@ func (c *fakeYukinoCacheClient) Set(ctx context.Context, in *pb.Request, opts ..
 func (c *fakeYukinoCacheClient) Delete(ctx context.Context, in *pb.Request, opts ...grpc.CallOption) (*pb.ResponseForDelete, error) {
 	return c.deleteFunc(ctx, in, opts...)
 }
+
+func TestGroupPassesContextToPeer(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	peer := &Client{grpcCli: &fakeYukinoCacheClient{
+		getFunc: func(callCtx context.Context, in *pb.Request, opts ...grpc.CallOption) (*pb.ResponseForGet, error) {
+			cancel()
+			if callCtx.Err() == nil {
+				t.Error("peer context wasn't canceled")
+			}
+			return nil, context.Canceled
+		},
+	}}
+	g := NewGroup(t.Name(), 1024, GetterFunc(func(context.Context, string) ([]byte, error) {
+		t.Error("called getter after cancellation")
+		return nil, nil
+	}), WithPeers(&fakePeerPicker{peer: peer, ok: true}))
+	defer g.Close()
+	if _, err := g.Get(ctx, "key"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Get error = %v", err)
+	}
+}

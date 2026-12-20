@@ -114,3 +114,18 @@ func TestRouteAndMiddlewareUseSameSegments(t *testing.T) {
 		t.Fatalf("headers %v, body %q", rec.Header(), rec.Body.String())
 	}
 }
+
+func TestParameterizedGroupMiddleware(t *testing.T) {
+	app := New()
+	group := app.Router("/teams/:team")
+	group.Use(func(ctx *Context, next func()) {
+		ctx.Set("X-Team", ctx.Param("team"))
+		next()
+	})
+	group.Get("/members", func(ctx *Context, next func()) { ctx.String("ok") })
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest("GET", "/teams/42/members", nil))
+	if rec.Code != 200 || rec.Header().Get("X-Team") != "42" {
+		t.Fatalf("response = %d %v", rec.Code, rec.Header())
+	}
+}

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func CollectionName(value any) string {
+func TableName(value any) string {
 	typ := reflect.TypeOf(value)
 	for typ != nil && typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
@@ -29,7 +29,10 @@ func toSnake(value string) string {
 	var out strings.Builder
 	for i, r := range value {
 		if i > 0 && r >= 'A' && r <= 'Z' {
-			out.WriteByte('_')
+			prev := value[i-1]
+			if prev >= 'a' && prev <= 'z' || prev >= '0' && prev <= '9' || i+1 < len(value) && value[i+1] >= 'a' && value[i+1] <= 'z' {
+				out.WriteByte('_')
+			}
 		}
 		out.WriteRune(r)
 	}

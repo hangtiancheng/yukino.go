@@ -10,13 +10,12 @@ import (
 )
 
 type ConsistentHashMap struct {
-	mu            sync.RWMutex
-	config        *ConHashConfig
-	keys          []int
-	hashMap       map[int][]string
-	nodeHashes    map[string][]int
-	nodeCounts    map[string]*int64
-	totalRequests atomic.Int64
+	mu         sync.RWMutex
+	config     *ConHashConfig
+	keys       []int
+	hashMap    map[int][]string
+	nodeHashes map[string][]int
+	nodeCounts map[string]*int64
 }
 
 func NewConsistentHash(opts ...ConHashOption) *ConsistentHashMap {
@@ -96,7 +95,6 @@ func (m *ConsistentHashMap) Get(key string) string {
 	if counter, ok := m.nodeCounts[node]; ok {
 		atomic.AddInt64(counter, 1)
 	}
-	m.totalRequests.Add(1)
 	return node
 }
 
@@ -162,13 +160,18 @@ func (m *ConsistentHashMap) GetStats() map[string]float64 {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	stats := make(map[string]float64)
-	total := m.totalRequests.Load()
-	if total == 0 {
-		return stats
-	}
+	stats := make(map[string]float64, len(m.nodeCounts))
+	var total float64
 	for node, counter := range m.nodeCounts {
-		stats[node] = float64(atomic.LoadInt64(counter)) / float64(total)
+		count := float64(atomic.LoadInt64(counter))
+		stats[node] = count
+		total += count
+	}
+	if total == 0 {
+		return map[string]float64{}
+	}
+	for node := range stats {
+		stats[node] /= total
 	}
 	return stats
 }

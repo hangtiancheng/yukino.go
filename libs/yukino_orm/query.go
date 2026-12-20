@@ -1,25 +1,25 @@
 package yukino_orm
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
-
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
+type ordering struct{ name, direction string }
+
+// Query is a mutable builder. Its first construction error is returned on execution.
 type Query struct {
-	collection  *mongo.Collection
-	engine      *Engine
-	conditions  []condition
-	orGroups    [][]condition
-	sort        bson.D
-	limit       int64
-	skip        int64
-	fields      []string
-	groupFields []string
-	havingConds []condition
-	aggSpecs    []aggSpec
-	err         error
+	engine         *Engine
+	table          string
+	where, having  []predicate
+	fields, groups []string
+	aggregates     []aggregate
+	order          []ordering
+	limit, offset  int64
+	allowAll       bool
+	err            error
 }
 
 func (q *Query) setErr(err error) {
@@ -28,150 +28,145 @@ func (q *Query) setErr(err error) {
 	}
 }
 
-func (q *Query) Where(args ...any) *Query {
-	conditions, err := parseWhere(args...)
-	if err != nil {
-		q.setErr(err)
-		return q
+func (q *Query) checkName(name string) { q.setErr(validName(name)) }
+func (q *Query) validate() error {
+	if q == nil {
+		return ErrTableRequired
 	}
-	q.conditions = append(q.conditions, conditions...)
-	return q
-}
-
-func (q *Query) WhereNot(field string, value any) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "$ne", value: value})
-	return q
-}
-
-func (q *Query) WhereIn(field string, values any) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "$in", value: values})
-	return q
-}
-
-func (q *Query) WhereNotIn(field string, values any) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "$nin", value: values})
-	return q
-}
-
-func (q *Query) WhereNull(field string) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "null"})
-	return q
-}
-
-func (q *Query) WhereNotNull(field string) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "notNull"})
-	return q
-}
-
-func (q *Query) WhereBetween(field string, low any, high any) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "between", value: [2]any{low, high}})
-	return q
-}
-
-func (q *Query) WhereNotBetween(field string, low any, high any) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "notBetween", value: [2]any{low, high}})
-	return q
-}
-
-func (q *Query) WhereLike(field string, pattern string) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "like", value: pattern})
-	return q
-}
-
-func (q *Query) WhereILike(field string, pattern string) *Query {
-	q.conditions = append(q.conditions, condition{field: field, op: "ilike", value: pattern})
-	return q
-}
-
-func (q *Query) OrWhere(args ...any) *Query {
-	conditions, err := parseWhere(args...)
-	if err != nil {
-		q.setErr(err)
-		return q
+	if q.err != nil {
+		return q.err
 	}
-	if len(conditions) == 0 {
-		return q
+	if q.engine == nil || q.engine.runner == nil || q.table == "" {
+		return ErrTableRequired
 	}
-	q.orGroups = append(q.orGroups, conditions)
-	return q
+	return nil
 }
 
-func (q *Query) OrWhereNot(field string, value any) *Query {
-	q.orGroups = append(q.orGroups, []condition{{field: field, op: "$ne", value: value}})
-	return q
-}
+func (q *Query) grouped() bool { return len(q.groups)+len(q.having)+len(q.aggregates) > 0 }
 
-func (q *Query) OrWhereIn(field string, values any) *Query {
-	q.orGroups = append(q.orGroups, []condition{{field: field, op: "$in", value: values}})
-	return q
-}
-
-func (q *Query) OrWhereNotIn(field string, values any) *Query {
-	q.orGroups = append(q.orGroups, []condition{{field: field, op: "$nin", value: values}})
-	return q
-}
-
-func (q *Query) OrWhereNull(field string) *Query {
-	q.orGroups = append(q.orGroups, []condition{{field: field, op: "null"}})
-	return q
-}
-
-func (q *Query) OrWhereNotNull(field string) *Query {
-	q.orGroups = append(q.orGroups, []condition{{field: field, op: "notNull"}})
-	return q
-}
-
-func (q *Query) OrWhereBetween(field string, low any, high any) *Query {
-	q.orGroups = append(q.orGroups, []condition{{field: field, op: "between", value: [2]any{low, high}}})
-	return q
-}
-
-func (q *Query) OrderBy(field string, direction ...string) *Query {
-	dir := 1
-	if len(direction) > 0 && strings.EqualFold(strings.TrimSpace(direction[0]), "desc") {
-		dir = -1
+func (q *Query) writeTable() error {
+	if err := q.validate(); err != nil {
+		return err
 	}
-	q.sort = append(q.sort, bson.E{Key: field, Value: dir})
-	return q
+	if q.grouped() || len(q.fields)+len(q.order) > 0 || q.limit > 0 || q.offset > 0 {
+		return errors.New("orm: selection, grouping, ordering and pagination are read-only")
+	}
+	return nil
 }
 
-func (q *Query) Limit(n int64) *Query {
-	q.limit = n
-	return q
+func (q *Query) plainTable() error {
+	if err := q.writeTable(); err != nil {
+		return err
+	}
+	if len(q.where) > 0 {
+		return errors.New("orm: operation does not accept a filter")
+	}
+	return nil
 }
 
-func (q *Query) Offset(n int64) *Query {
-	q.skip = n
-	return q
-}
-
-func (q *Query) Select(fields ...string) *Query {
-	q.fields = fields
-	return q
-}
+// AllowAll explicitly permits an unfiltered Update, Increment, Decrement or Delete.
+func (q *Query) AllowAll() *Query { q.allowAll = true; return q }
 
 func (q *Query) Clone() *Query {
 	if q == nil {
 		return nil
 	}
-	clone := &Query{
-		collection: q.collection,
-		engine:     q.engine,
-		limit:      q.limit,
-		skip:       q.skip,
-		err:        q.err,
+	c := *q
+	c.where = slices.Clone(q.where)
+	c.having = slices.Clone(q.having)
+	c.fields = slices.Clone(q.fields)
+	c.groups = slices.Clone(q.groups)
+	c.aggregates = slices.Clone(q.aggregates)
+	c.order = slices.Clone(q.order)
+	return &c
+}
+
+func (q *Query) Select(fields ...string) *Query {
+	for _, f := range fields {
+		q.checkName(f)
 	}
-	clone.conditions = append([]condition(nil), q.conditions...)
-	if q.orGroups != nil {
-		clone.orGroups = make([][]condition, len(q.orGroups))
-		for i, group := range q.orGroups {
-			clone.orGroups[i] = append([]condition(nil), group...)
+	q.fields = slices.Clone(fields)
+	return q
+}
+
+func (q *Query) OrderBy(field string, direction ...string) *Query {
+	q.checkName(field)
+	dir := "ASC"
+	if len(direction) > 0 {
+		dir = strings.ToUpper(strings.TrimSpace(direction[0]))
+	}
+	if len(direction) > 1 || dir != "ASC" && dir != "DESC" {
+		q.setErr(fmt.Errorf("orm: invalid order direction %q", dir))
+	}
+	q.order = append(q.order, ordering{field, dir})
+	return q
+}
+
+func (q *Query) Limit(n int64) *Query {
+	if n < 0 {
+		q.setErr(errors.New("orm: negative limit"))
+	}
+	q.limit = n
+	return q
+}
+
+func (q *Query) Offset(n int64) *Query {
+	if n < 0 {
+		q.setErr(errors.New("orm: negative offset"))
+	}
+	q.offset = n
+	return q
+}
+
+// SQL returns the SELECT statement and bound values in placeholder order.
+func (q *Query) SQL() (string, []any, error) {
+	if err := q.validate(); err != nil {
+		return "", nil, err
+	}
+	projection := "*"
+	if len(q.fields) > 0 {
+		var err error
+		projection, err = columnList(q.fields)
+		if err != nil {
+			return "", nil, err
 		}
 	}
-	clone.sort = append(bson.D(nil), q.sort...)
-	clone.fields = append([]string(nil), q.fields...)
-	clone.groupFields = append([]string(nil), q.groupFields...)
-	clone.havingConds = append([]condition(nil), q.havingConds...)
-	clone.aggSpecs = append([]aggSpec(nil), q.aggSpecs...)
-	return clone
+	var group string
+	if q.grouped() {
+		var err error
+		projection, group, err = q.groupSQL()
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	stmt, args := q.selectSQL(projection, group)
+	return stmt, args, nil
+}
+
+func (q *Query) selectSQL(projection, group string) (string, []any) {
+	where, args := clause(" WHERE ", q.where)
+	stmt := "SELECT " + projection + " FROM " + quote(q.table) + where + group
+	if len(q.having) > 0 {
+		having, values := q.havingSQL()
+		stmt += having
+		args = append(args, values...)
+	}
+	if len(q.order) > 0 {
+		var orders []string
+		for _, o := range q.order {
+			orders = append(orders, quote(o.name)+" "+o.direction)
+		}
+		stmt += " ORDER BY " + strings.Join(orders, ", ")
+	}
+	if q.limit > 0 {
+		stmt += " LIMIT ?"
+		args = append(args, q.limit)
+	} else if q.offset > 0 {
+		stmt += " LIMIT -1"
+	}
+	if q.offset > 0 {
+		stmt += " OFFSET ?"
+		args = append(args, q.offset)
+	}
+	return stmt, args
 }

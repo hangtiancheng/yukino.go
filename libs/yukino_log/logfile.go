@@ -329,7 +329,8 @@ func (f *LogFile) openLocked(now time.Time, first bool) error {
 	f.name = name
 	f.written = info.Size()
 	f.lastFlush = now
-	f.period = startOfDay(now, f.loc)
+	// Some local dates have no midnight. Compare the actual opening date.
+	f.period = now
 	f.count = 0
 	return nil
 }
@@ -392,12 +393,6 @@ func stampName(basename, stamp string, seq int) string {
 		return name
 	}
 	return fmt.Sprintf("%s.%06d", name, seq)
-}
-
-func startOfDay(t time.Time, loc *time.Location) time.Time {
-	t = t.In(loc)
-	year, month, day := t.Date()
-	return time.Date(year, month, day, 0, 0, 0, 0, loc)
 }
 
 func sameDay(t, period time.Time, loc *time.Location) bool {

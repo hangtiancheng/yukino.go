@@ -372,7 +372,7 @@ func (ws *WSConn) readFrame() (opcode int, fin bool, payload []byte, err error) 
 		length = binary.BigEndian.Uint64(ext)
 	}
 
-	if length > uint64(ws.messageLimit()) {
+	if opcode < CloseMessage && length > uint64(ws.messageLimit()) {
 		return 0, false, nil, ErrWSInvalidFrame
 	}
 
@@ -422,22 +422,22 @@ func (ws *WSConn) readMessage(callbacks bool) (opcode int, payload []byte, err e
 			if msgType == 0 {
 				return 0, nil, ErrWSInvalidFrame
 			}
-			if len(buf)+len(data) > ws.messageLimit() {
+			if len(data) > ws.messageLimit()-len(buf) {
 				return 0, nil, ErrWSInvalidFrame
 			}
 			buf = append(buf, data...)
-			if fin {
-				return msgType, buf, nil
-			}
 		default:
 			if msgType != 0 {
 				return 0, nil, ErrWSInvalidFrame
 			}
-			if fin {
-				return opcode, data, nil
-			}
 			msgType = opcode
-			buf = append(buf, data...)
+			buf = data
+		}
+		if fin && opcode < CloseMessage {
+			if msgType == TextMessage && !utf8.Valid(buf) {
+				return 0, nil, ErrWSInvalidFrame
+			}
+			return msgType, buf, nil
 		}
 	}
 }

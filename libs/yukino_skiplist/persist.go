@@ -82,6 +82,7 @@ func writeRecords[K, V any](w io.Writer, entries []Entry[K, V], format Format[K,
 }
 
 // DumpFile writes the list to path, replacing any existing file atomically.
+// Existing regular files retain any permission restrictions relative to 0644.
 //
 // The data is written to a temporary file in the destination directory,
 // flushed, synced to stable storage and only then renamed over path, so a
@@ -121,7 +122,15 @@ func (s *SkipList[K, V]) DumpFile(path string, format Format[K, V]) (err error) 
 	if err = buffered.Flush(); err != nil {
 		return fmt.Errorf("skiplist: flushing %s: %w", tempPath, err)
 	}
-	if err = temp.Chmod(dumpFileMode); err != nil {
+	mode := os.FileMode(dumpFileMode)
+	if info, statErr := os.Lstat(path); statErr == nil {
+		if info.Mode().IsRegular() {
+			mode &= info.Mode().Perm()
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("skiplist: checking mode of %s: %w", path, statErr)
+	}
+	if err = temp.Chmod(mode); err != nil {
 		return fmt.Errorf("skiplist: setting the mode of %s: %w", tempPath, err)
 	}
 	if err = temp.Sync(); err != nil {

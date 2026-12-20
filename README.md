@@ -4,7 +4,7 @@
 
 **A family of elegant, production-oriented Go infrastructure libraries.**
 
-Six independent modules — HTTP framework, MongoDB ORM, distributed cache, RPC framework, concurrent logging, and a persistent skip list — each inspired by a best-in-class design, each usable on its own.
+Six independent modules — HTTP framework, SQLite ORM, distributed cache, RPC framework, concurrent logging, and a persistent skip list — each inspired by a best-in-class design, each usable on its own.
 
 [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -18,7 +18,7 @@ Six independent modules — HTTP framework, MongoDB ORM, distributed cache, RPC 
 | Module                                | What it is        | Inspired by                                        | Key traits                                                                                                                   |
 | ------------------------------------- | ----------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | [`yukino_http`](./libs/yukino_http)   | HTTP framework    | [Koa.js](https://koajs.com)                        | Deferred response, Trie routing, middleware onion, WebSocket (RFC 6455), SSE — zero external dependencies                    |
-| [`yukino_orm`](./libs/yukino_orm)     | MongoDB ORM       | [Knex.js](https://knexjs.org)                      | Chainable query builder, transactions, grouped aggregation, streaming, auto-increment sequences                              |
+| [`yukino_orm`](./libs/yukino_orm)     | SQLite ORM        | [Knex.js](https://knexjs.org)                      | Chainable query builder, transactions, grouped aggregation, streaming, auto-increment sequences                              |
 | [`yukino_cache`](./libs/yukino_cache) | Distributed cache | [groupcache](https://github.com/golang/groupcache) | Read-through + singleflight, write propagation, dual-level LRU, consistent hashing, etcd discovery, live dashboard           |
 | [`yukino_rpc`](./libs/yukino_rpc)     | RPC framework     | [grpc-go](https://github.com/grpc/grpc-go)         | grpc-go-style API over a custom TCP binary protocol, multiplexing, streaming, circuit breaker, rate limiting, load balancing |
 | [`yukino_log`](./libs/yukino_log)     | Logging library   | C++ async logging backend                          | Synchronous front end, double-buffered file backend, level filtering, size- and day-based rotation                            |
@@ -69,37 +69,36 @@ Full documentation: [`libs/yukino_http/README.md`](./libs/yukino_http/README.md)
 
 ## yukino_orm
 
-A lightweight MongoDB ORM built around a **Knex-style chainable query builder** on top of the official `mongo-driver`.
+A SQLite query builder using `database/sql` and the pure Go `modernc.org/sqlite` driver.
 
 ```bash
 go get github.com/hangtiancheng/yukino.go/libs/yukino_orm
 ```
 
 ```go
-engine, err := yukino_orm.NewEngine(ctx, "mongodb://localhost:27017", "demo")
-if err != nil {
-  log.Fatal(err)
+type User struct {
+    ID    int64  `db:"id,auto"`
+    Name  string `db:"name,notnull"`
+    Age   int
 }
-defer engine.Close(ctx)
+
+engine, err := yukino_orm.NewEngine(ctx, "demo.sqlite")
+if err != nil {
+    return err
+}
+defer engine.Close()
+if err := engine.CreateTable(ctx, User{}); err != nil {
+    return err
+}
 
 var adults []User
-err = engine.Model(&User{}).            // collection name derived: "users"
-  Where("age", ">=", 18).
-  WhereNotNull("email").
-  OrderBy("created_at", "desc").
-  Limit(10).
-  Find(ctx, &adults)
+err = engine.Model(User{}).Where("age", ">=", 18).
+    OrderBy("id", "desc").Limit(10).Find(ctx, &adults)
 ```
 
-Highlights:
-
-- Rich predicates: `Where` / `WhereIn` / `WhereBetween` / `WhereNull` / `WhereLike` and all `Or*` variants; same-field conditions always AND-combine, never silently overwrite
-- Automatic `$set` wrapping for plain documents and structs
-- Aggregation: `Count` / `Sum` / `Avg` / `Min` / `Max` / `Distinct` / `Pluck`, plus `GroupBy` + `Having` grouped aggregation
-- Transactions with automatic session binding, auto-increment sequences, index management
-- Streaming large result sets via `Cursor` / `Each`
-
-Full documentation: [`libs/yukino_orm/README.md`](./libs/yukino_orm/README.md)
+Use `Table` or `Model` to build parameterized queries. The ORM supports batch
+inserts, conflict updates, transactions, grouped aggregates, row cursors and
+atomic sequences. See the [SQLite ORM guide](./libs/yukino_orm/README.md).
 
 ---
 
@@ -178,7 +177,7 @@ yukino.go/
 ├── go.work              # Go workspace spanning all modules
 ├── libs/                # published infrastructure libraries
 │   ├── yukino_http/     # HTTP framework        github.com/hangtiancheng/yukino.go/libs/yukino_http
-│   ├── yukino_orm/      # MongoDB ORM           github.com/hangtiancheng/yukino.go/libs/yukino_orm
+│   ├── yukino_orm/      # SQLite ORM            github.com/hangtiancheng/yukino.go/libs/yukino_orm
 │   ├── yukino_cache/    # Distributed cache     github.com/hangtiancheng/yukino.go/libs/yukino_cache
 │   ├── yukino_rpc/      # RPC framework         github.com/hangtiancheng/yukino.go/libs/yukino_rpc
 │   ├── yukino_log/      # Async logging          github.com/hangtiancheng/yukino.go/libs/yukino_log
@@ -225,7 +224,7 @@ Run tests per module:
 
 ```bash
 cd libs/yukino_http && go test ./...
-cd libs/yukino_orm && go test ./...    # uses mongodb://localhost:27017 (MONGO_URI to override)
+cd libs/yukino_orm && go test ./...    # uses in-memory and temporary SQLite databases
 cd libs/yukino_cache && go test ./...
 cd libs/yukino_rpc && go test ./...
 cd libs/yukino_log && go test ./...

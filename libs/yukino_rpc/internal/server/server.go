@@ -1,8 +1,10 @@
 package server
 
 import (
+	"errors"
 	"log"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -62,6 +64,11 @@ func (s *Server) Handle(conn *transport.TCPConnection) {
 	for {
 		msg, err := conn.Read()
 		if err != nil {
+			// GracefulStop interrupts reads while letting active streams drain.
+			// A disconnect must wake handlers waiting on the connection context.
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				_ = conn.Close()
+			}
 			return
 		}
 

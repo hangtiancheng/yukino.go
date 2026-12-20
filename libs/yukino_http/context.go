@@ -29,6 +29,7 @@ type Context struct {
 	app       *Application
 	flushed   bool
 	statusSet bool
+	jsonBody  bool
 }
 
 func newContext(w http.ResponseWriter, req *http.Request) *Context {
@@ -46,7 +47,7 @@ func newContext(w http.ResponseWriter, req *http.Request) *Context {
 func (ctx *Context) Throw(status int, msg string) {
 	ctx.Status = status
 	ctx.statusSet = true
-	ctx.Body = H{"message": msg, "data": nil}
+	ctx.JSON(H{"message": msg, "data": nil})
 }
 
 func (ctx *Context) SetStatus(status int) {
@@ -89,7 +90,7 @@ func (ctx *Context) Param(key string) string {
 }
 
 func (ctx *Context) PostForm(key string) string {
-	return ctx.Request.FormValue(key)
+	return ctx.Request.PostFormValue(key)
 }
 
 func (ctx *Context) BindJSON(out any) error {

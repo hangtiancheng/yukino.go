@@ -333,3 +333,54 @@ func TestLocalCompletionReleasesPending(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+func TestStreamWriteHonorsDeadline(t *testing.T) {
+	a, b := net.Pipe()
+	client := &TCPClient{conn: NewTCPConnection(a)}
+	defer client.Close()
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.SendStream(ctx, &protocol.Message{Header: &protocol.Header{}}, testCodec{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("write error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("write blocked beyond deadline")
+	}
+}
+
+func TestWriteCancellationDoesNotAffectNextRequest(t *testing.T) {
+	a, b := net.Pipe()
+	client := &TCPClient{conn: NewTCPConnection(a)}
+	defer client.Close()
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	if _, err := client.SendAsyncContext(ctx, &protocol.Message{Header: &protocol.Header{}}, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("blocked unary write = %v", err)
+	}
+	next, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	go io.Copy(io.Discard, b)
+	if _, err := client.SendAsyncContext(next, &protocol.Message{Header: &protocol.Header{}}, nil); err != nil {
+		t.Fatalf("reuse after zero-byte timeout: %v", err)
+	}
+}
+
+func TestPoolWaitHonorsContext(t *testing.T) {
+	pool := NewConnectionPool("unused", 0, 1)
+	pool.lock <- struct{}{}
+	defer func() { <-pool.lock }()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := pool.Acquire(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Acquire = %v", err)
+	}
+}

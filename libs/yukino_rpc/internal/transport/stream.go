@@ -86,6 +86,17 @@ func (s *ClientStreamConn) Recv(msg any) error {
 	}
 }
 
+// Err reports the terminal frame or local cancellation, even if the caller
+// stopped receiving before the last frame.
+func (s *ClientStreamConn) Err() error {
+	select {
+	case <-s.termCh:
+		return s.termErr
+	default:
+		return s.ctx.Err()
+	}
+}
+
 func (s *ClientStreamConn) Context() context.Context {
 	return s.ctx
 }

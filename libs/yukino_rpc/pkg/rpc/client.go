@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	internal_client "github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/client"
@@ -62,6 +63,9 @@ func Dial(target string, opts ...DialOption) (*ClientConn, error) {
 		opt(o)
 	}
 
+	if o.timeout <= 0 {
+		return nil, errors.New("client timeout must be positive")
+	}
 	cc, err := codec.New(o.codecType)
 	if err != nil {
 		return nil, err
@@ -131,23 +135,17 @@ func (cc *ClientConn) InvokeAsync(ctx context.Context, service, method string, a
 }
 
 func (cc *ClientConn) invokeAsyncStatic(ctx context.Context, service, method string, args any) (*Future, error) {
-	acquireCtx, cancel := context.WithTimeout(ctx, cc.timeout)
-	future, err := cc.sendAsyncStatic(acquireCtx, service, method, args)
-	cancel()
+	callCtx, cancel := context.WithTimeout(ctx, cc.timeout)
+	future, err := cc.sendAsyncStatic(callCtx, service, method, args)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	go func() {
-		timer := time.NewTimer(cc.timeout)
-		defer timer.Stop()
-		select {
-		case <-future.DoneChan():
-		case <-ctx.Done():
-			future.Done(nil, ctx.Err())
-		case <-timer.C:
-			future.Done(nil, context.DeadlineExceeded)
-		}
-	}()
+	stop := context.AfterFunc(callCtx, func() { future.Done(nil, callCtx.Err()) })
+	future.OnComplete(func(error) {
+		stop()
+		cancel()
+	})
 	return future, nil
 }
 
@@ -162,7 +160,7 @@ func (cc *ClientConn) sendAsyncStatic(ctx context.Context, service, method strin
 		return nil, err
 	}
 
-	return conn.SendAsyncWithCodec(&protocol.Message{
+	return conn.SendAsyncContext(ctx, &protocol.Message{
 		Header: &protocol.Header{
 			ServiceName: service,
 			MethodName:  method,
@@ -184,8 +182,8 @@ func (cc *ClientConn) NewStream(ctx context.Context, service, method string, arg
 
 func (cc *ClientConn) newStreamStatic(ctx context.Context, service, method string, args any) (ClientStream, error) {
 	acquireCtx, cancel := context.WithTimeout(ctx, cc.timeout)
+	defer cancel()
 	conn, err := cc.pool.Acquire(acquireCtx)
-	cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +203,7 @@ func (cc *ClientConn) newStreamStatic(ctx context.Context, service, method strin
 		Body: body,
 	}
 
-	stream, err := conn.SendStream(ctx, msg, cc.codec)
+	stream, err := conn.OpenStream(ctx, acquireCtx, msg, cc.codec)
 	if err != nil {
 		return nil, err
 	}

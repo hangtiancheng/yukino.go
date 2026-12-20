@@ -1,14 +1,15 @@
 package yukino_cache
 
 import (
+	"context"
 	"fmt"
 	"sync"
 )
 
 type call struct {
-	wg  sync.WaitGroup
-	val any
-	err error
+	done chan struct{}
+	val  any
+	err  error
 }
 
 type SingleFlightGroup struct {
@@ -16,22 +17,28 @@ type SingleFlightGroup struct {
 }
 
 func (g *SingleFlightGroup) Do(key string, fn func() (any, error)) (any, error) {
-	return g.do(key, func(*call) (any, error) { return fn() })
+	return g.do(context.Background(), key, func(*call) (any, error) { return fn() })
 }
 
-func (g *SingleFlightGroup) do(key string, fn func(*call) (any, error)) (any, error) {
-	c := &call{}
-	c.wg.Add(1)
+func (g *SingleFlightGroup) do(ctx context.Context, key string, fn func(*call) (any, error)) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c := &call{done: make(chan struct{})}
 
 	actual, loaded := g.m.LoadOrStore(key, c)
 	if loaded {
 		existing := actual.(*call)
-		existing.wg.Wait()
-		return existing.val, existing.err
+		select {
+		case <-existing.done:
+			return existing.val, existing.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 
 	defer g.m.CompareAndDelete(key, c)
-	defer c.wg.Done()
+	defer close(c.done)
 
 	func() {
 		defer func() {

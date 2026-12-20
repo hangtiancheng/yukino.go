@@ -125,7 +125,7 @@ ctx.Path               // request path
 ctx.Method             // HTTP method
 ctx.Query("key")       // query parameter
 ctx.Param("key")       // route parameter (:param or *wildcard)
-ctx.PostForm("key")    // form value
+ctx.PostForm("key")    // form body only, without query parameters
 ctx.Get("Header")      // request header
 ctx.BindJSON(&v)       // decode JSON body
 ctx.FormFile("key")    // uploaded file
@@ -133,7 +133,7 @@ ctx.FormFile("key")    // uploaded file
 // Response (deferred -- written after middleware chain completes)
 ctx.Status = 200
 ctx.Set("X-Custom", "value")
-ctx.JSON(obj)                    // application/json
+ctx.JSON(obj)                    // json.Marshal, including strings, []byte and nil
 ctx.String("hello %s", name)    // text/plain
 ctx.Data([]byte{...})           // raw bytes
 ctx.HTML("template", data)      // html/template

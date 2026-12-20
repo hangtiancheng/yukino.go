@@ -107,42 +107,38 @@ func (p *ClientPicker) addrFromEventKey(key []byte) string {
 }
 
 func (p *ClientPicker) startServiceDiscovery() error {
-	if _, err := p.fetchAllServices(); err != nil {
+	rev, err := p.fetchAllServices()
+	if err != nil {
 		return err
 	}
-
-	go p.watchServiceChanges()
+	go p.watchServiceChanges(rev)
 	return nil
 }
 
-func (p *ClientPicker) watchServiceChanges() {
-	for {
-		rev, err := p.fetchAllServices()
-		if err != nil {
+func (p *ClientPicker) watchServiceChanges(rev int64) {
+	for !p.watchOnce(rev) {
+		// A watch without a successful snapshot would miss events that
+		// occurred during the outage, leaving stale owners in the ring.
+		for {
+			select {
+			case <-p.ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			latest, err := p.fetchAllServices()
+			if err == nil {
+				rev = latest
+				break
+			}
 			log.Printf("[YukinoCache] failed to resync services: %v", err)
-		}
-
-		if p.watchOnce(rev) {
-			return
-		}
-
-		select {
-		case <-p.ctx.Done():
-			return
-		case <-time.After(time.Second):
 		}
 	}
 }
 
 func (p *ClientPicker) watchOnce(fromRev int64) bool {
-	watcher := client_v3.NewWatcher(p.etcdCli)
-	defer watcher.Close()
-
-	watchOpts := []client_v3.OpOption{client_v3.WithPrefix()}
-	if fromRev > 0 {
-		watchOpts = append(watchOpts, client_v3.WithRev(fromRev+1))
-	}
-	watchChan := watcher.Watch(p.ctx, p.servicePrefix(), watchOpts...)
+	ctx, cancel := context.WithCancel(p.ctx)
+	defer cancel()
+	watchChan := p.etcdCli.Watch(ctx, p.servicePrefix(), client_v3.WithPrefix(), client_v3.WithRev(fromRev+1))
 
 	for {
 		select {
@@ -165,6 +161,9 @@ func (p *ClientPicker) handleWatchEvents(events []*client_v3.Event) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if p.ctx.Err() != nil {
+		return
+	}
 	for _, event := range events {
 		addr := p.addrFromEventKey(event.Kv.Key)
 		if addr == "" || addr == p.selfAddr {
@@ -199,6 +198,9 @@ func (p *ClientPicker) fetchAllServices() (int64, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if err := p.ctx.Err(); err != nil {
+		return 0, err
+	}
 	current := make(map[string]struct{}, len(resp.Kvs))
 	for _, kv := range resp.Kvs {
 		addr := p.addrFromEventKey(kv.Key)

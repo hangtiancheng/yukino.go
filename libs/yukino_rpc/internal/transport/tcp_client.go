@@ -16,8 +16,7 @@ type TCPClient struct {
 	conn *TCPConnection
 	addr string
 
-	writeMu sync.Mutex
-	seq     atomic.Uint64
+	seq atomic.Uint64
 
 	pending sync.Map
 	streams sync.Map
@@ -54,6 +53,10 @@ func (c *TCPClient) SendAsync(msg *protocol.Message) (*Future, error) {
 }
 
 func (c *TCPClient) SendAsyncWithCodec(msg *protocol.Message, cc codec.Codec) (*Future, error) {
+	return c.SendAsyncContext(context.Background(), msg, cc)
+}
+
+func (c *TCPClient) SendAsyncContext(ctx context.Context, msg *protocol.Message, cc codec.Codec) (*Future, error) {
 	if c.closed.Load() == 1 {
 		return nil, errors.New("connection closed")
 	}
@@ -66,22 +69,26 @@ func (c *TCPClient) SendAsyncWithCodec(msg *protocol.Message, cc codec.Codec) (*
 	c.pending.Store(seq, future)
 
 	if c.closed.Load() == 1 {
-		if _, ok := c.pending.LoadAndDelete(seq); ok {
-			return nil, errors.New("connection closed")
-		}
+		c.pending.Delete(seq)
+		return nil, errors.New("connection closed")
 	}
 
-	c.writeMu.Lock()
-	err := c.conn.Write(msg)
-	c.writeMu.Unlock()
-
-	if err != nil {
+	if err := c.write(ctx, msg); err != nil {
 		c.pending.Delete(seq)
-		c.fail(err)
 		return nil, err
 	}
 
 	return future, nil
+}
+
+func (c *TCPClient) write(ctx context.Context, msg *protocol.Message) error {
+	err := c.conn.WriteContext(ctx, msg)
+	// A cancelled waiter has not touched the socket. A partial write,
+	// however, closes the transport and must fail all pending calls.
+	if err != nil && (c.conn.Context().Err() != nil || !errors.Is(err, ctx.Err())) {
+		c.fail(err)
+	}
+	return err
 }
 
 func (c *TCPClient) readLoop() {
@@ -137,6 +144,11 @@ func (c *TCPClient) readLoop() {
 }
 
 func (c *TCPClient) SendStream(ctx context.Context, msg *protocol.Message, cc codec.Codec) (*ClientStreamConn, error) {
+	return c.OpenStream(ctx, ctx, msg, cc)
+}
+
+// OpenStream limits setup to sendCtx while keeping the stream bound to ctx.
+func (c *TCPClient) OpenStream(ctx, sendCtx context.Context, msg *protocol.Message, cc codec.Codec) (*ClientStreamConn, error) {
 	if c.closed.Load() == 1 {
 		return nil, errors.New("connection closed")
 	}
@@ -154,14 +166,9 @@ func (c *TCPClient) SendStream(ctx context.Context, msg *protocol.Message, cc co
 		return nil, errors.New("connection closed")
 	}
 
-	c.writeMu.Lock()
-	err := c.conn.Write(msg)
-	c.writeMu.Unlock()
-
-	if err != nil {
+	if err := c.write(sendCtx, msg); err != nil {
 		stream.Cancel()
 		c.streams.Delete(seq)
-		c.fail(err)
 		return nil, err
 	}
 

@@ -3,10 +3,13 @@ package client
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/breaker"
 	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/codec"
 	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/registry"
+	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/transport"
 )
 
 func TestNewClientUsesDefaultCodec(t *testing.T) {
@@ -55,4 +58,29 @@ func TestWithClientTimeoutAcceptsPositiveDuration(t *testing.T) {
 	if c.timeout != time.Millisecond {
 		t.Fatalf("timeout = %s, want %s", c.timeout, time.Millisecond)
 	}
+}
+
+func TestAbandonedStreamReleasesHalfOpenProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		br := breaker.NewCircuitBreaker(1, 1, time.Second)
+		br.RecordFailure()
+		time.Sleep(2 * time.Second)
+		if !br.Allow() {
+			t.Fatal("probe denied")
+		}
+		s := transport.NewClientStreamConn(t.Context(), nil)
+		observeStream(s, br)
+		s.Cancel()
+		synctest.Wait()
+		if !br.Allow() {
+			t.Fatal("cancelled probe blocked all subsequent calls")
+		}
+		next := transport.NewClientStreamConn(t.Context(), nil)
+		observeStream(next, br)
+		next.End()
+		synctest.Wait()
+		if br.State() != breaker.Closed {
+			t.Fatal("successful probe failed to close circuit")
+		}
+	})
 }

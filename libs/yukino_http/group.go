@@ -156,6 +156,22 @@ func matchRouterPath(requestPath, routerPrefix string) bool {
 	if routerPrefix == "" || routerPrefix == "/" {
 		return true
 	}
+	// Match parameterized prefixes using the same segments as route lookup.
+	if strings.ContainsAny(routerPrefix, ":*") {
+		parts := splitPath(requestPath, false)
+		for i, part := range parsePattern(routerPrefix) {
+			if i >= len(parts) {
+				return false
+			}
+			if part[0] == '*' {
+				return true
+			}
+			if part[0] != ':' && part != parts[i] {
+				return false
+			}
+		}
+		return true
+	}
 	if !strings.HasPrefix(requestPath, routerPrefix) {
 		return false
 	}

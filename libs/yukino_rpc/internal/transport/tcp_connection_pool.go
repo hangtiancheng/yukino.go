@@ -3,7 +3,6 @@ package transport
 import (
 	"context"
 	"errors"
-	"sync"
 )
 
 var ErrPoolClosed = errors.New("connection pool closed")
@@ -14,7 +13,7 @@ type ConnectionPool struct {
 	maxActive int
 
 	conns []*TCPClient
-	mu    sync.Mutex
+	lock  chan struct{}
 
 	closed bool
 	next   int
@@ -22,6 +21,7 @@ type ConnectionPool struct {
 
 func NewConnectionPool(addr string, maxIdle, maxActive int) *ConnectionPool {
 	return &ConnectionPool{
+		lock:      make(chan struct{}, 1),
 		addr:      addr,
 		maxActive: maxActive,
 		conns:     make([]*TCPClient, 0, maxActive),
@@ -29,8 +29,12 @@ func NewConnectionPool(addr string, maxIdle, maxActive int) *ConnectionPool {
 }
 
 func (p *ConnectionPool) Acquire(ctx context.Context) (*TCPClient, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	select {
+	case p.lock <- struct{}{}:
+		defer func() { <-p.lock }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 
 	if p.closed {
 		return nil, ErrPoolClosed
@@ -79,15 +83,15 @@ func (p *ConnectionPool) Acquire(ctx context.Context) (*TCPClient, error) {
 }
 
 func (p *ConnectionPool) Close() {
-	p.mu.Lock()
+	p.lock <- struct{}{}
 	if p.closed {
-		p.mu.Unlock()
+		<-p.lock
 		return
 	}
 	p.closed = true
 	conns := p.conns
 	p.conns = nil
-	p.mu.Unlock()
+	<-p.lock
 
 	for _, conn := range conns {
 		conn.Close()

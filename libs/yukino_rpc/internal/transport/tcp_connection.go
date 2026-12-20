@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"io"
 	"net"
@@ -56,13 +57,19 @@ type TCPConnection struct {
 	reader *bufio.Reader
 	buffer *PacketBuffer
 
-	writeMu sync.Mutex
+	writeLock chan struct{}
+	ctx       context.Context
+	cancel    context.CancelFunc
 }
 
 func NewTCPConnection(conn net.Conn) *TCPConnection {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &TCPConnection{
-		conn:   conn,
-		reader: bufio.NewReaderSize(conn, BufferSize),
+		ctx:       ctx,
+		cancel:    cancel,
+		writeLock: make(chan struct{}, 1),
+		conn:      conn,
+		reader:    bufio.NewReaderSize(conn, BufferSize),
 		buffer: &PacketBuffer{
 			buf: make([]byte, 0, BufferSize*2),
 		},
@@ -91,27 +98,66 @@ func (tc *TCPConnection) Read() (*protocol.Message, error) {
 }
 
 func (tc *TCPConnection) Write(msg *protocol.Message) error {
+	return tc.WriteContext(context.Background(), msg)
+}
+
+func (tc *TCPConnection) WriteContext(ctx context.Context, msg *protocol.Message) error {
+	select {
+	case tc.writeLock <- struct{}{}:
+		defer func() { <-tc.writeLock }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := protocol.Encode(msg)
 	if err != nil {
 		return err
 	}
 
-	tc.writeMu.Lock()
-	defer tc.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Only the current writer may interrupt its write. Wait for an in-flight
+	// cancellation to finish before the next writer can use the socket.
+	if ctx.Done() != nil {
+		interrupted := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			_ = tc.conn.SetWriteDeadline(time.Now())
+			close(interrupted)
+		})
+		defer func() {
+			if !stop() {
+				<-interrupted
+				_ = tc.conn.SetWriteDeadline(time.Time{})
+			}
+		}()
+	}
 
 	total := 0
 	for total < len(data) {
 		n, err := tc.conn.Write(data[total:])
+		total += n
 		if err != nil {
+			if total > 0 {
+				// The next frame cannot follow a truncated frame.
+				_ = tc.Close()
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return err
 		}
-		total += n
 	}
 
 	return nil
 }
 
+func (tc *TCPConnection) Context() context.Context { return tc.ctx }
+
 func (tc *TCPConnection) Close() error {
+	tc.cancel()
 	if tcp, ok := tc.conn.(*net.TCPConn); ok {
 		tcp.SetLinger(0)
 	}

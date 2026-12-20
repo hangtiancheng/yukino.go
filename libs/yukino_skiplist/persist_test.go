@@ -605,3 +605,22 @@ func TestDumpFileCleansUpCodecPanic(t *testing.T) {
 	}()
 	_ = list.DumpFile(filepath.Join(dir, "snapshot"), format)
 }
+
+func TestDumpFilePreservesPrivateMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := New[int, string]()
+	list.Set(1, "private")
+	if err := list.DumpFile(path, NewFormat(IntCodec(), StringCodec())); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("replacement mode = %o, want 600", got)
+	}
+}

@@ -108,3 +108,15 @@ func TestHashCollisionPreservesOtherOwners(t *testing.T) {
 		t.Fatalf("remaining owner = %q", remaining)
 	}
 }
+
+func TestStatsExcludeRemovedOwners(t *testing.T) {
+	m := NewConsistentHash()
+	m.Add("a", "b")
+	if err := m.Remove(m.Get("key")); err != nil {
+		t.Fatal(err)
+	}
+	owner := m.Get("key")
+	if got := m.GetStats()[owner]; got != 1 {
+		t.Fatalf("only owner's share = %v", got)
+	}
+}

@@ -50,7 +50,7 @@ func (h *Handler) Process(conn *transport.TCPConnection, msg *protocol.Message, 
 	}
 
 	result, streaming, err := h.invoke(
-		context.Background(),
+		conn.Context(),
 		conn,
 		msg.Header.RequestID,
 		server,

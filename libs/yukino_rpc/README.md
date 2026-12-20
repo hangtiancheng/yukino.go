@@ -173,7 +173,11 @@ for {
 }
 ```
 
-Streaming shares the same TCP connection as unary calls. Each stream is assigned a unique RequestID and multiplexed independently, so streaming and unary RPCs never block each other.
+Streaming shares the same TCP connection as unary calls. Each stream has a
+unique RequestID. Consume the stream or cancel its context, since a full
+receive buffer can delay other responses on that connection. A disconnect
+cancels the server stream context. Cancelling a single client stream only
+stops local consumption.
 
 ## Registry Mode (etcd)
 
@@ -238,10 +242,14 @@ Client dial options:
 
 | Option                                      | Description                               |
 | ------------------------------------------- | ----------------------------------------- |
-| `rpc.WithTimeout(d time.Duration)`          | Per-RPC timeout (default 5 s)             |
+| `rpc.WithTimeout(d time.Duration)`          | Positive timeout (default 5 s)            |
 | `rpc.WithDialCodec(t rpc.CodecType)`        | Serialization codec                       |
 | `rpc.WithRegistry(reg *rpc.Registry)`       | Enable registry-based discovery           |
 | `rpc.WithLoadBalancer(lb rpc.LoadBalancer)` | Load balancing strategy for registry mode |
+
+The timeout covers discovery, acquisition, writing and waiting for a unary
+reply, including for `InvokeAsync`. For `NewStream` it covers setup. The
+caller context controls the lifetime of the established stream.
 
 ## Architecture
 

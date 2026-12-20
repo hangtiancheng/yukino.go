@@ -511,3 +511,22 @@ func fileSize(t *testing.T, name string) int64 {
 	}
 	return info.Size()
 }
+
+func TestDailyRollWhenLocalMidnightIsSkipped(t *testing.T) {
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Daylight saving time skipped directly from 23:59 to 01:00.
+	now := time.Date(2018, 11, 4, 12, 0, 0, 0, loc)
+	file := openFile(t, filepath.Join(t.TempDir(), "app"), 1024, FileOptions{
+		Location: loc, CheckEveryN: 1, Now: func() time.Time { return now },
+	})
+	name := file.Name()
+	if err := file.Append([]byte("same day\n")); err != nil {
+		t.Fatal(err)
+	}
+	if file.Name() != name {
+		t.Fatalf("unexpected roll on the same date: %s -> %s", name, file.Name())
+	}
+}

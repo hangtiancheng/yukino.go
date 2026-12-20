@@ -200,25 +200,30 @@ func (s *lruStore) Len() int {
 	return count
 }
 
+// Walk snapshots one bucket at a time so callbacks may access the store.
+// Returning false stops the entire walk.
 func (s *lruStore) Walk(fn func(Entry) bool) {
+	var entries []Entry
 	for i := range s.caches {
+		entries = entries[:0]
 		s.locks[i].Lock()
-
-		seen := make(map[string]struct{})
-
-		s.caches[i][1].walk(func(key string, value Value, expireAt int64) bool {
-			seen[key] = struct{}{}
-			return fn(Entry{Key: key, Size: value.Len(), ExpireAt: expireAt, Level: 1})
-		})
-
-		s.caches[i][0].walk(func(key string, value Value, expireAt int64) bool {
-			if _, ok := seen[key]; ok {
+		// Promotion and writes keep the two levels disjoint.
+		for level := 1; level >= 0; level-- {
+			s.caches[i][level].walk(func(key string, value Value, expireAt int64) bool {
+				entry := Entry{Key: key, ExpireAt: expireAt, Level: level}
+				if value != nil {
+					entry.Size = value.Len()
+				}
+				entries = append(entries, entry)
 				return true
-			}
-			return fn(Entry{Key: key, Size: value.Len(), ExpireAt: expireAt, Level: 0})
-		})
-
+			})
+		}
 		s.locks[i].Unlock()
+		for _, entry := range entries {
+			if !fn(entry) {
+				return
+			}
+		}
 	}
 }
 

@@ -2,285 +2,199 @@ package yukino_orm
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
-
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-var ErrCollectionRequired = errors.New("collection is required before query execution")
-
-var ErrNotFound = mongo.ErrNoDocuments
-
-type InsertResult struct {
-	InsertedIDs   []any
-	InsertedCount int64
+func indirect(v reflect.Value) reflect.Value {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		v = v.Elem()
+	}
+	return v
 }
 
-type UpsertResult struct {
-	MatchedCount  int64
-	ModifiedCount int64
-	UpsertedCount int64
-	UpsertedID    any
-}
-
-func (q *Query) Insert(ctx context.Context, documents ...any) (InsertResult, error) {
-	if err := q.preflight(); err != nil {
-		return InsertResult{}, err
-	}
-	documents = expandInsertDocs(documents)
-	if len(documents) == 0 {
-		return InsertResult{}, errors.New("at least one document is required")
-	}
-	ctx = q.execCtx(ctx)
-	if len(documents) == 1 {
-		result, err := q.collection.InsertOne(ctx, documents[0])
+// rowValues sorts maps so placeholders and their arguments stay in sync.
+func rowValues(row any, update bool) ([]string, []any, error) {
+	v := indirect(reflect.ValueOf(row))
+	var names []string
+	var args []any
+	switch v.Kind() {
+	case reflect.Map:
+		if v.Type().Key().Kind() != reflect.String || v.Len() == 0 {
+			return nil, nil, errors.New("orm: nonempty string-keyed map required")
+		}
+		values := make(map[string]any, v.Len())
+		for it := v.MapRange(); it.Next(); {
+			name := it.Key().String()
+			if err := validName(name); err != nil {
+				return nil, nil, err
+			}
+			values[name] = it.Value().Interface()
+		}
+		names = slices.Sorted(maps.Keys(values))
+		for _, name := range names {
+			args = append(args, values[name])
+		}
+	case reflect.Struct:
+		fields, err := fieldsOf(v.Type())
 		if err != nil {
-			return InsertResult{}, err
+			return nil, nil, err
 		}
-		return InsertResult{InsertedIDs: []any{result.InsertedID}, InsertedCount: 1}, nil
-	}
-	result, err := q.collection.InsertMany(ctx, documents)
-	if err != nil {
-		if result != nil {
-			return InsertResult{InsertedIDs: result.InsertedIDs, InsertedCount: int64(len(result.InsertedIDs))}, err
+		for _, f := range fields {
+			value := v.Field(f.index)
+			if update && f.pk || (f.auto || f.omitEmpty) && value.IsZero() {
+				continue
+			}
+			names = append(names, f.name)
+			args = append(args, value.Interface())
 		}
-		return InsertResult{}, err
+	default:
+		return nil, nil, fmt.Errorf("orm: expected struct or map, got %T", row)
 	}
-	return InsertResult{InsertedIDs: result.InsertedIDs, InsertedCount: int64(len(result.InsertedIDs))}, nil
+	return names, args, nil
 }
 
-func expandInsertDocs(documents []any) []any {
-	if len(documents) != 1 {
-		return documents
-	}
-	if _, isDoc := documents[0].(bson.D); isDoc {
-		return documents
-	}
-	v := reflect.ValueOf(documents[0])
-	if !v.IsValid() || (v.Kind() != reflect.Slice && v.Kind() != reflect.Array) {
-		return documents
-	}
-	if v.Type().Elem().Kind() == reflect.Uint8 {
-		return documents
-	}
-	expanded := make([]any, v.Len())
-	for i := 0; i < v.Len(); i++ {
-		expanded[i] = v.Index(i).Interface()
-	}
-	return expanded
+func (q *Query) Insert(ctx context.Context, rows ...any) (sql.Result, error) {
+	return q.insert(ctx, rows, nil)
 }
 
-func (q *Query) First(ctx context.Context, out any) error {
-	if err := q.preflight(); err != nil {
-		return err
+// Upsert updates the supplied non-conflict columns when a unique key matches.
+func (q *Query) Upsert(ctx context.Context, row any, conflict ...string) (sql.Result, error) {
+	if len(conflict) == 0 {
+		return nil, errors.New("orm: conflict columns required")
 	}
-	opts := options.FindOne()
-	if len(q.sort) > 0 {
-		opts.SetSort(q.sort)
-	}
-	if q.skip > 0 {
-		opts.SetSkip(q.skip)
-	}
-	if proj := q.buildProjection(); proj != nil {
-		opts.SetProjection(proj)
-	}
-	return q.collection.FindOne(q.execCtx(ctx), q.buildFilter(), opts).Decode(out)
+	return q.insert(ctx, []any{row}, conflict)
 }
 
-func (q *Query) Find(ctx context.Context, out any) error {
-	if err := q.preflight(); err != nil {
-		return err
+func (q *Query) insert(ctx context.Context, rows []any, conflict []string) (sql.Result, error) {
+	if err := q.plainTable(); err != nil {
+		return nil, err
 	}
-	ctx = q.execCtx(ctx)
-	cursor, err := q.collection.Find(ctx, q.buildFilter(), q.findOptions())
+	if len(rows) == 1 {
+		v := indirect(reflect.ValueOf(rows[0]))
+		if v.Kind() == reflect.Slice || v.Kind() == reflect.Array {
+			rows = make([]any, v.Len())
+			for i := range rows {
+				rows[i] = v.Index(i).Interface()
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return nil, errors.New("orm: at least one row required")
+	}
+	var names []string
+	var args []any
+	var tuples []string
+	for i, row := range rows {
+		cols, values, err := rowValues(row, false)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			names = cols
+		} else if !slices.Equal(names, cols) {
+			return nil, errors.New("orm: batch rows must have identical columns")
+		}
+		args = append(args, values...)
+		tuples = append(tuples, "("+placeholders(len(cols))+")")
+	}
+	stmt := "INSERT INTO " + quote(q.table)
+	if len(names) == 0 {
+		if len(rows) != 1 || len(conflict) > 0 {
+			return nil, errors.New("orm: missing insert columns")
+		}
+		return q.engine.Exec(ctx, stmt+" DEFAULT VALUES")
+	}
+	columns, err := columnList(names)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer cursor.Close(ctx)
-	return cursor.All(ctx, out)
+	stmt += " (" + columns + ") VALUES " + strings.Join(tuples, ", ")
+	if len(conflict) > 0 {
+		keys, err := columnList(conflict)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range conflict {
+			if !slices.Contains(names, k) {
+				return nil, fmt.Errorf("orm: missing conflict column %q", k)
+			}
+		}
+		stmt += " ON CONFLICT (" + keys + ") DO "
+		var sets []string
+		for _, n := range names {
+			if !slices.Contains(conflict, n) {
+				sets = append(sets, quote(n)+" = excluded."+quote(n))
+			}
+		}
+		if len(sets) == 0 {
+			stmt += "NOTHING"
+		} else {
+			stmt += "UPDATE SET " + strings.Join(sets, ", ")
+		}
+	}
+	return q.engine.Exec(ctx, stmt, args...)
 }
 
-func (q *Query) findOptions() *options.FindOptionsBuilder {
-	opts := options.Find()
-	if len(q.sort) > 0 {
-		opts.SetSort(q.sort)
-	}
-	if q.limit > 0 {
-		opts.SetLimit(q.limit)
-	}
-	if q.skip > 0 {
-		opts.SetSkip(q.skip)
-	}
-	if proj := q.buildProjection(); proj != nil {
-		opts.SetProjection(proj)
-	}
-	return opts
-}
-
-func (q *Query) Update(ctx context.Context, update any) (int64, error) {
-	if err := q.preflight(); err != nil {
+func (q *Query) mutate(ctx context.Context, assignment string, args ...any) (int64, error) {
+	if err := q.writeTable(); err != nil {
 		return 0, err
 	}
-	result, err := q.collection.UpdateMany(q.execCtx(ctx), q.buildFilter(), normalizeUpdate(update))
+	if len(q.where) == 0 && !q.allowAll {
+		return 0, ErrMissingWhere
+	}
+	where, filterArgs := clause(" WHERE ", q.where)
+	stmt := "DELETE FROM " + quote(q.table)
+	if assignment != "" {
+		stmt = "UPDATE " + quote(q.table) + " SET " + assignment
+	}
+	result, err := q.engine.Exec(ctx, stmt+where, append(args, filterArgs...)...)
 	if err != nil {
 		return 0, err
 	}
-	return result.MatchedCount, nil
+	return result.RowsAffected()
 }
 
-func (q *Query) Upsert(ctx context.Context, update any) (UpsertResult, error) {
-	if err := q.preflight(); err != nil {
-		return UpsertResult{}, err
-	}
-	opts := options.UpdateMany().SetUpsert(true)
-	result, err := q.collection.UpdateMany(q.execCtx(ctx), q.buildFilter(), normalizeUpdate(update), opts)
+func (q *Query) Update(ctx context.Context, patch any) (int64, error) {
+	names, args, err := rowValues(patch, true)
 	if err != nil {
-		return UpsertResult{}, err
+		return 0, err
 	}
-	return UpsertResult{
-		MatchedCount:  result.MatchedCount,
-		ModifiedCount: result.ModifiedCount,
-		UpsertedCount: result.UpsertedCount,
-		UpsertedID:    result.UpsertedID,
-	}, nil
+	if len(names) == 0 {
+		return 0, errors.New("orm: no update columns")
+	}
+	for i, name := range names {
+		names[i] = quote(name) + " = ?"
+	}
+	return q.mutate(ctx, strings.Join(names, ", "), args...)
+}
+
+func (q *Query) Delete(ctx context.Context) (int64, error) { return q.mutate(ctx, "") }
+
+func (q *Query) adjust(ctx context.Context, field, op string, amount []int64) (int64, error) {
+	if err := validName(field); err != nil {
+		return 0, err
+	}
+	n := int64(1)
+	if len(amount) > 1 {
+		return 0, errors.New("orm: expected at most one amount")
+	}
+	if len(amount) == 1 {
+		n = amount[0]
+	}
+	col := quote(field)
+	return q.mutate(ctx, col+" = "+col+" "+op+" ?", n)
 }
 
 func (q *Query) Increment(ctx context.Context, field string, amount ...int64) (int64, error) {
-	n := int64(1)
-	if len(amount) > 0 {
-		n = amount[0]
-	}
-	return q.Update(ctx, bson.M{"$inc": bson.M{field: n}})
+	return q.adjust(ctx, field, "+", amount)
 }
 
 func (q *Query) Decrement(ctx context.Context, field string, amount ...int64) (int64, error) {
-	n := int64(1)
-	if len(amount) > 0 {
-		n = amount[0]
-	}
-	return q.Update(ctx, bson.M{"$inc": bson.M{field: -n}})
-}
-
-func (q *Query) Delete(ctx context.Context) (int64, error) {
-	if err := q.preflight(); err != nil {
-		return 0, err
-	}
-	result, err := q.collection.DeleteMany(q.execCtx(ctx), q.buildFilter())
-	if err != nil {
-		return 0, err
-	}
-	return result.DeletedCount, nil
-}
-
-func (q *Query) Count(ctx context.Context) (int64, error) {
-	if err := q.preflight(); err != nil {
-		return 0, err
-	}
-	return q.collection.CountDocuments(q.execCtx(ctx), q.buildFilter())
-}
-
-func (q *Query) Exists(ctx context.Context) (bool, error) {
-	count, err := q.Count(ctx)
-	return count > 0, err
-}
-
-func (q *Query) EnsureIndexes(ctx context.Context, indexes []mongo.IndexModel) ([]string, error) {
-	if err := q.preflight(); err != nil {
-		return nil, err
-	}
-	if len(indexes) == 0 {
-		return nil, nil
-	}
-	return q.collection.Indexes().CreateMany(q.execCtx(ctx), indexes)
-}
-
-func (q *Query) DropCollection(ctx context.Context) error {
-	if err := q.preflight(); err != nil {
-		return err
-	}
-	return q.collection.Drop(q.execCtx(ctx))
-}
-
-func (q *Query) preflight() error {
-	if err := q.preflightBase(); err != nil {
-		return err
-	}
-	if len(q.groupFields) > 0 || len(q.havingConds) > 0 || len(q.aggSpecs) > 0 {
-		return errors.New("GroupBy/Having/aggregation aliases are only supported by Aggregate")
-	}
-	return nil
-}
-
-func (q *Query) preflightBase() error {
-	if q == nil {
-		return ErrCollectionRequired
-	}
-	if q.err != nil {
-		return q.err
-	}
-	if q.collection == nil {
-		return ErrCollectionRequired
-	}
-	return nil
-}
-
-func (q *Query) execCtx(ctx context.Context) context.Context {
-	if q == nil || q.engine == nil {
-		return ctx
-	}
-	return q.engine.sessionContext(ctx)
-}
-
-func normalizeUpdate(update any) any {
-	switch doc := update.(type) {
-	case bson.M:
-		if hasOperatorKey(doc) {
-			return update
-		}
-		return bson.M{"$set": doc}
-	case map[string]any:
-		if hasOperatorKey(doc) {
-			return update
-		}
-		return bson.M{"$set": doc}
-	case bson.D:
-		for _, e := range doc {
-			if strings.HasPrefix(e.Key, "$") {
-				return update
-			}
-		}
-		return bson.M{"$set": doc}
-	}
-	v := reflect.ValueOf(update)
-	for v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			return update
-		}
-		v = v.Elem()
-	}
-	if v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String {
-		for it := v.MapRange(); it.Next(); {
-			if strings.HasPrefix(it.Key().String(), "$") {
-				return update
-			}
-		}
-		return bson.M{"$set": update}
-	}
-	if v.Kind() == reflect.Struct {
-		return bson.M{"$set": update}
-	}
-	return update
-}
-
-func hasOperatorKey(doc map[string]any) bool {
-	for key := range doc {
-		if strings.HasPrefix(key, "$") {
-			return true
-		}
-	}
-	return false
+	return q.adjust(ctx, field, "-", amount)
 }

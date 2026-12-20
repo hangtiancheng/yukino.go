@@ -273,3 +273,75 @@ func TestStatsAlignmentCounters(t *testing.T) {
 		t.Fatalf("server_requests = %d, want 1", got)
 	}
 }
+
+func TestWalkStopsAcrossLevelsAndBuckets(t *testing.T) {
+	s := NewStore(StoreOptions{BucketCount: 2})
+	defer s.Close()
+	for _, k := range []string{"a", "b", "c", "d"} {
+		if err := s.Set(k, testValue("v")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Get("b")
+	count := 0
+	s.Walk(func(Entry) bool { count++; return false })
+	if count != 1 {
+		t.Fatalf("visited %d entries after stopping", count)
+	}
+}
+
+func TestCacheClearBeforeFirstWrite(t *testing.T) {
+	c := NewCache(DefaultCacheOptions())
+	defer c.Close()
+	c.Get(t.Context(), "missing")
+	c.Clear()
+	if got := c.Stats()["misses"]; got != int64(0) {
+		t.Fatalf("misses=%v", got)
+	}
+}
+
+func TestGroupWaiterCancellation(t *testing.T) {
+	ready, release := make(chan struct{}), make(chan struct{})
+	g := NewGroup(t.Name(), 1024, GetterFunc(func(context.Context, string) ([]byte, error) {
+		close(ready)
+		<-release
+		return []byte("ok"), nil
+	}))
+	defer g.Close()
+	leader := make(chan error, 1)
+	go func() { _, err := g.Get(t.Context(), "key"); leader <- err }()
+	<-ready
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	waiter := make(chan error, 1)
+	go func() { _, err := g.Get(ctx, "key"); waiter <- err }()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("waiter error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("waiter blocked after deadline")
+	}
+	close(release)
+	if err := <-leader; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWalkCanDeleteCurrentEntry(t *testing.T) {
+	s := NewStore(StoreOptions{BucketCount: 1})
+	defer s.Close()
+	if err := s.Set("key", nil); err != nil {
+		t.Fatal(err)
+	}
+	s.Walk(func(e Entry) bool {
+		if e.Size != 0 || !s.Delete(e.Key) {
+			t.Fatalf("unexpected entry %+v", e)
+		}
+		return true
+	})
+	if s.Len() != 0 {
+		t.Fatal("entry was not deleted")
+	}
+}

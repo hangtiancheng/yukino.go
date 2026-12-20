@@ -65,6 +65,17 @@ func (cb *CircuitBreaker) Allow() bool {
 
 	return true
 }
+
+// RecordCancellation lets another request probe a half-open circuit.
+// Caller cancellation supplies no evidence about server health.
+func (cb *CircuitBreaker) RecordCancellation() {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	if cb.state == HalfOpen {
+		cb.halfOpenProbe = false
+	}
+}
+
 func (cb *CircuitBreaker) RecordSuccess() {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()

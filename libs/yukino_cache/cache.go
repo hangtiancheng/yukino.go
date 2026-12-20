@@ -159,17 +159,14 @@ func (c *Cache) Delete(key string) bool {
 }
 
 func (c *Cache) Clear() {
-	if c.closed.Load() == 1 || c.initialized.Load() == 0 {
-		return
-	}
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	if c.store == nil {
+	if c.closed.Load() == 1 {
 		return
 	}
-	c.store.Clear()
+	if c.store != nil {
+		c.store.Clear()
+	}
 	c.hits.Store(0)
 	c.misses.Store(0)
 }

@@ -40,7 +40,12 @@ func NewClient(addr string, svcName string, etcdCli *client_v3.Client) (*Client,
 }
 
 func (c *Client) Get(group, key string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	return c.GetContext(context.Background(), group, key)
+}
+
+// GetContext respects the caller's deadline as well as the peer timeout.
+func (c *Client) GetContext(ctx context.Context, group, key string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	resp, err := c.grpcCli.Get(ctx, &pb.Request{
@@ -48,7 +53,7 @@ func (c *Client) Get(group, key string) ([]byte, error) {
 		Key:   key,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get value from yukino_cache: %v", err)
+		return nil, fmt.Errorf("failed to get value from yukino_cache: %w", err)
 	}
 
 	return resp.GetValue(), nil

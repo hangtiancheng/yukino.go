@@ -250,7 +250,7 @@ func DestroyGroup(name string) bool      // Close and remove a single Group.
 func DestroyAllGroups()                  // Close and remove all Groups.
 ```
 
-If `getter` is nil, `NewGroup` panics. If a Group with the same name already exists, it is replaced with a warning.
+`NewGroup` panics if `getter` is nil or a group with the same name already exists.
 
 ### Group Methods
 
@@ -266,7 +266,13 @@ func (g *Group) Entries() []Entry                 // All live entries in local c
 func (g *Group) DashboardEnabled() bool           // Whether the dashboard is active.
 ```
 
-Sentinel errors: `ErrKeyRequired`, `ErrValueRequired`, `ErrGroupClosed`.
+Sentinel errors include `ErrKeyRequired`, `ErrValueRequired` and `ErrGroupClosed`.
+
+A caller waiting for an in-flight load can cancel its own wait. The first
+caller supplies the context for the shared load. The built-in gRPC client
+uses the earlier of that deadline and its three-second timeout. Custom
+peers can implement `GetContext(context.Context, string, string) ([]byte, error)`
+to receive the same context.
 
 ### Local Cache
 

@@ -257,7 +257,10 @@ func (g *Group) store(key string, view ByteView) {
 
 func (g *Group) load(ctx context.Context, key string) (ByteView, error) {
 	startTime := time.Now()
-	viewInterface, err := g.loader.do(key, func(active *call) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	viewInterface, err := g.loader.do(ctx, key, func(active *call) (any, error) {
 		if view, ok := g.mainCache.Get(ctx, key); ok {
 			return view, nil
 		}
@@ -305,6 +308,9 @@ func (g *Group) loadData(ctx context.Context, key string) (ByteView, error) {
 				return value, nil
 			}
 
+			if ctx.Err() != nil {
+				return ByteView{}, ctx.Err()
+			}
 			g.stats.peerMisses.Add(1)
 			log.Printf("[YukinoCache] failed to get from peer: %v", err)
 		}
@@ -320,7 +326,15 @@ func (g *Group) loadData(ctx context.Context, key string) (ByteView, error) {
 }
 
 func (g *Group) getFromPeer(ctx context.Context, peer Peer, key string) (ByteView, error) {
-	bytes, err := peer.Get(g.name, key)
+	var bytes []byte
+	var err error
+	if contextual, ok := peer.(interface {
+		GetContext(context.Context, string, string) ([]byte, error)
+	}); ok {
+		bytes, err = contextual.GetContext(ctx, g.name, key)
+	} else {
+		bytes, err = peer.Get(g.name, key)
+	}
 	if err != nil {
 		return ByteView{}, fmt.Errorf("failed to get from peer: %w", err)
 	}

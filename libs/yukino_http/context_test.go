@@ -71,3 +71,11 @@ func TestContextThrow(t *testing.T) {
 		t.Fatalf("Body = %v", ctx.Body)
 	}
 }
+
+func TestPostFormDoesNotReadQuery(t *testing.T) {
+	req := httptest.NewRequest("POST", "/?name=query", nil)
+	ctx := newContext(httptest.NewRecorder(), req)
+	if got := ctx.PostForm("name"); got != "" {
+		t.Fatalf("unexpected form value %q", got)
+	}
+}

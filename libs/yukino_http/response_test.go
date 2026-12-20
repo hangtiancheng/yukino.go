@@ -1,6 +1,7 @@
 package yukino_http
 
 import (
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -230,5 +231,54 @@ func TestUserContentTypeHeaderWins(t *testing.T) {
 
 	if got := rec.Header().Get("Content-Type"); got != "application/xml" {
 		t.Fatalf("content-type = %q, want application/xml", got)
+	}
+}
+
+func TestJSONEncodesAllValueTypes(t *testing.T) {
+	for _, test := range []struct {
+		value any
+		want  string
+	}{
+		{nil, "null"}, {"hello", `"hello"`}, {[]byte("abc"), `"YWJj"`},
+	} {
+		rec := httptest.NewRecorder()
+		ctx := newContext(rec, httptest.NewRequest("GET", "/", nil))
+		ctx.JSON(test.value)
+		ctx.respond()
+		if rec.Body.String() != test.want || rec.Header().Get("Content-Type") != "application/json" {
+			t.Errorf("JSON(%v) = %q with headers %v", test.value, rec.Body.String(), rec.Header())
+		}
+	}
+}
+
+func TestThrowReplacesStagedText(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ctx := newContext(rec, httptest.NewRequest("GET", "/", nil))
+	ctx.String("ok")
+	ctx.Throw(400, "bad")
+	ctx.respond()
+	if rec.Code != 400 || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("response = %d %v", rec.Code, rec.Header())
+	}
+}
+
+func TestRendererFailureDoesNotCommitPartialBody(t *testing.T) {
+	for _, kind := range []string{"template", "json"} {
+		t.Run(kind, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx := newContext(rec, httptest.NewRequest("GET", "/", nil))
+			ctx.Set("Content-Length", "7")
+			if kind == "template" {
+				ctx.app = New()
+				ctx.app.htmlTemplates = template.Must(template.New("page").Parse("partial {{.Missing}}"))
+				ctx.HTML("page", struct{}{})
+			} else {
+				ctx.JSON(make(chan int))
+			}
+			ctx.respond()
+			if ctx.Status != 500 || rec.Code != 500 || rec.Header().Get("Content-Length") != "" || strings.Contains(rec.Body.String(), "partial") {
+				t.Fatalf("rendered status %d, response %d %v %q", ctx.Status, rec.Code, rec.Header(), rec.Body.String())
+			}
+		})
 	}
 }

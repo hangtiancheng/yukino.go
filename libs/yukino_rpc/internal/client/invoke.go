@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"sync"
-	"time"
 
 	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/breaker"
 	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/codec"
@@ -15,21 +14,17 @@ import (
 )
 
 func (c *Client) InvokeAsync(ctx context.Context, service string, method string, args any) (*transport.Future, error) {
-	future, err := c.invokeAsync(ctx, service, method, args)
+	callCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	future, err := c.invokeAsync(callCtx, service, method, args)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	go func() {
-		timer := time.NewTimer(c.timeout)
-		defer timer.Stop()
-		select {
-		case <-future.DoneChan():
-		case <-ctx.Done():
-			future.Done(nil, ctx.Err())
-		case <-timer.C:
-			future.Done(nil, context.DeadlineExceeded)
-		}
-	}()
+	stop := context.AfterFunc(callCtx, func() { future.Done(nil, callCtx.Err()) })
+	future.OnComplete(func(error) {
+		stop()
+		cancel()
+	})
 	return future, nil
 }
 
@@ -86,12 +81,19 @@ func (c *Client) InvokeStream(ctx context.Context, service string, method string
 		Body: body,
 	}
 
-	s, err := conn.SendStream(ctx, msg, c.codec)
+	s, err := conn.OpenStream(ctx, acquireCtx, msg, c.codec)
 	if err != nil {
 		br.RecordFailure()
 		return nil, err
 	}
-	return &observedStream{inner: s, br: br}, nil
+	return observeStream(s, br), nil
+}
+
+func observeStream(s *transport.ClientStreamConn, br *breaker.CircuitBreaker) *observedStream {
+	o := &observedStream{inner: s, br: br}
+	// A caller can cancel or abandon the stream without another Recv.
+	context.AfterFunc(s.Context(), func() { o.record(s.Err()) })
+	return o
 }
 
 type observedStream struct {
@@ -102,15 +104,20 @@ type observedStream struct {
 
 func (o *observedStream) Recv(msg any) error {
 	err := o.inner.Recv(msg)
+	o.record(err)
+	return err
+}
+
+func (o *observedStream) record(err error) {
 	switch {
 	case err == nil:
 	case errors.Is(err, io.EOF):
 		o.once.Do(o.br.RecordSuccess)
 	case errors.Is(err, context.Canceled):
+		o.once.Do(o.br.RecordCancellation)
 	default:
 		o.once.Do(o.br.RecordFailure)
 	}
-	return err
 }
 
 func (o *observedStream) Context() context.Context {
@@ -122,9 +129,7 @@ func (c *Client) invokeAsync(ctx context.Context, service string, method string,
 		return nil, errors.New("rate limit exceeded")
 	}
 
-	acquireCtx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-	addr, err := c.getAddr(acquireCtx, service)
+	addr, err := c.getAddr(ctx, service)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +144,7 @@ func (c *Client) invokeAsync(ctx context.Context, service string, method string,
 		return nil, errors.New("circuit breaker open")
 	}
 
-	conn, err := c.getPool(addr).Acquire(acquireCtx)
+	conn, err := c.getPool(addr).Acquire(ctx)
 	if err != nil {
 		br.RecordFailure()
 		return nil, err
@@ -154,7 +159,7 @@ func (c *Client) invokeAsync(ctx context.Context, service string, method string,
 		},
 		Body: body,
 	}
-	future, err := conn.SendAsyncWithCodec(req, c.codec)
+	future, err := conn.SendAsyncContext(ctx, req, c.codec)
 	if err != nil {
 		br.RecordFailure()
 		return nil, err

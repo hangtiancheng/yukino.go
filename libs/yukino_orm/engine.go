@@ -2,136 +2,122 @@ package yukino_orm
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"net/url"
 	"strings"
-
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-type Engine struct {
-	client       *mongo.Client
-	database     *mongo.Database
-	databaseName string
-	session      *mongo.Session
+var (
+	ErrNotFound      = sql.ErrNoRows
+	ErrTableRequired = errors.New("orm: table required")
+	ErrMissingWhere  = errors.New("orm: use Where or AllowAll for a table-wide write")
+)
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func NewEngine(ctx context.Context, uri string, database string) (*Engine, error) {
-	if strings.TrimSpace(uri) == "" {
-		return nil, errors.New("mongo uri is required")
+type Engine struct {
+	db     *sql.DB
+	runner executor
+}
+
+// NewEngine opens a path, a file: URI or a private :memory: database.
+func NewEngine(ctx context.Context, dsn string) (*Engine, error) {
+	path, raw, _ := strings.Cut(dsn, "?")
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("orm: SQLite data source required")
 	}
-	if strings.TrimSpace(database) == "" {
-		return nil, errors.New("mongo database is required")
-	}
-	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	opts, err := url.ParseQuery(raw)
 	if err != nil {
 		return nil, err
 	}
-	if err := client.Ping(ctx, nil); err != nil {
-		_ = client.Disconnect(ctx)
+	if !opts.Has("_foreign_keys") && !opts.Has("_fk") {
+		opts.Set("_foreign_keys", "on")
+	}
+	if !opts.Has("_busy_timeout") && !opts.Has("_timeout") {
+		opts.Set("_busy_timeout", "5000")
+	}
+	db, err := sql.Open("sqlite", path+"?"+opts.Encode())
+	if err != nil {
 		return nil, err
 	}
-	return &Engine{
-		client:       client,
-		database:     client.Database(database),
-		databaseName: database,
-	}, nil
+	// A private in-memory database belongs to exactly one connection.
+	if path == ":memory:" || path == "file::memory:" || opts.Get("mode") == "memory" {
+		db.SetMaxOpenConns(1)
+	}
+	if err = db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Engine{db: db, runner: db}, nil
 }
 
-func (e *Engine) Client() *mongo.Client {
-	if e == nil {
+func (e *Engine) Close() error {
+	if e == nil || e.db == nil {
 		return nil
 	}
-	return e.client
+	if e.runner != e.db {
+		return errors.New("orm: cannot close a transaction engine")
+	}
+	return e.db.Close()
 }
 
-func (e *Engine) Database() *mongo.Database {
-	if e == nil {
-		return nil
-	}
-	return e.database
+// DB returns the underlying pool. Exec and Query use the active transaction.
+func (e *Engine) DB() *sql.DB { return e.db }
+func (e *Engine) Exec(ctx context.Context, statement string, args ...any) (sql.Result, error) {
+	return e.runner.ExecContext(ctx, statement, args...)
 }
 
-func (e *Engine) DatabaseName() string {
-	if e == nil {
-		return ""
-	}
-	return e.databaseName
+func (e *Engine) Query(ctx context.Context, statement string, args ...any) (*sql.Rows, error) {
+	return e.runner.QueryContext(ctx, statement, args...)
 }
 
-func (e *Engine) Collection(name string) *Query {
-	var col *mongo.Collection
-	if e != nil && e.database != nil && strings.TrimSpace(name) != "" {
-		col = e.database.Collection(name)
+func (e *Engine) Table(name string) *Query {
+	q := &Query{engine: e, table: name}
+	if name == "" {
+		q.err = ErrTableRequired
+	} else {
+		q.checkName(name)
 	}
-	return &Query{collection: col, engine: e}
+	return q
 }
 
-func (e *Engine) Model(value any) *Query {
-	return e.Collection(CollectionName(value))
-}
+func (e *Engine) Model(model any) *Query { return e.Table(TableName(model)) }
 
-func (e *Engine) Close(ctx context.Context) error {
-	if e == nil || e.client == nil {
-		return nil
+// Transaction commits on success and rolls back on errors and panics.
+func (e *Engine) Transaction(ctx context.Context, fn func(*Engine) error) error {
+	if e.runner != e.db {
+		return errors.New("orm: nested transaction")
 	}
-	return e.client.Disconnect(ctx)
-}
-
-func (e *Engine) DropDatabase(ctx context.Context) error {
-	if e == nil || e.database == nil {
-		return nil
+	if fn == nil {
+		return errors.New("orm: transaction callback required")
 	}
-	return e.database.Drop(ctx)
-}
-
-func (e *Engine) NextSequence(ctx context.Context, name string) (int64, error) {
-	if e == nil || e.database == nil {
-		return 0, errors.New("engine is not initialized")
-	}
-	if strings.TrimSpace(name) == "" {
-		return 0, errors.New("sequence name is required")
-	}
-	counters := e.database.Collection("counters")
-	opts := options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)
-	update := bson.M{"$inc": bson.M{"value": int64(1)}}
-	var result struct {
-		Value int64 `bson:"value"`
-	}
-	if err := counters.FindOneAndUpdate(e.sessionContext(ctx), bson.M{"_id": name}, update, opts).Decode(&result); err != nil {
-		return 0, err
-	}
-	return result.Value, nil
-}
-
-func (e *Engine) sessionContext(ctx context.Context) context.Context {
-	if e == nil || e.session == nil {
-		return ctx
-	}
-	if mongo.SessionFromContext(ctx) != nil {
-		return ctx
-	}
-	return mongo.NewSessionContext(ctx, e.session)
-}
-
-func (e *Engine) Transaction(ctx context.Context, fn func(sc context.Context, tx *Engine) error) error {
-	if e == nil || e.client == nil {
-		return errors.New("engine is not initialized")
-	}
-	session, err := e.client.StartSession()
+	tx, err := e.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer session.EndSession(ctx)
-	_, err = session.WithTransaction(ctx, func(sc context.Context) (any, error) {
-		txEngine := &Engine{
-			client:       e.client,
-			database:     e.database,
-			databaseName: e.databaseName,
-			session:      session,
-		}
-		return nil, fn(sc, txEngine)
-	})
-	return err
+	defer tx.Rollback()
+	if err = fn(&Engine{db: e.db, runner: tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (e *Engine) NextSequence(ctx context.Context, name string) (int64, error) {
+	if strings.TrimSpace(name) == "" {
+		return 0, errors.New("orm: sequence name required")
+	}
+	if _, err := e.Exec(ctx, "CREATE TABLE IF NOT EXISTS yukino_sequences (name TEXT PRIMARY KEY, value INTEGER NOT NULL)"); err != nil {
+		return 0, err
+	}
+	var value int64
+	const stmt = `INSERT INTO yukino_sequences (name, value) VALUES (?, 1)
+		ON CONFLICT(name) DO UPDATE SET value = value + 1
+		RETURNING value`
+	err := e.runner.QueryRowContext(ctx, stmt, name).Scan(&value)
+	return value, err
 }

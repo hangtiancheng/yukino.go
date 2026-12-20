@@ -523,3 +523,20 @@ func TestWebSocketUpgradeRequiresVersion13(t *testing.T) {
 }
 
 var _ = sha1.New
+
+func TestWebSocketTextUTF8AcrossFragments(t *testing.T) {
+	for _, test := range []struct {
+		first, last byte
+		valid       bool
+	}{
+		{0xc3, 0xa9, true}, {0xc3, 0x20, false},
+	} {
+		// Masked text + continuation using an all-zero mask.
+		frames := []byte{1, 0x81, 0, 0, 0, 0, test.first, 0x80, 0x81, 0, 0, 0, 0, test.last}
+		ws := &WSConn{br: bufio.NewReader(strings.NewReader(string(frames)))}
+		_, _, err := ws.readMessage(false)
+		if (err == nil) != test.valid {
+			t.Errorf("valid=%v, got %v", test.valid, err)
+		}
+	}
+}
