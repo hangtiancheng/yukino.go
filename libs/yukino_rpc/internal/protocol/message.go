@@ -15,9 +15,17 @@ type Message struct {
 	Body   []byte
 }
 
-func Encode(msg *Message) ([]byte, error) {
+// PacketSize checks both wire fields and the platform slice size before
+// narrowing any offsets. Two uint32 lengths may sum to more than 4 GiB.
+func PacketSize(headerLen, bodyLen uint64) (int, error) {
+	if headerLen > math.MaxUint32 || bodyLen > math.MaxUint32 || 10+headerLen+bodyLen > math.MaxInt {
+		return 0, fmt.Errorf("packet too large")
+	}
+	return int(10 + headerLen + bodyLen), nil
+}
 
-	if msg.Header == nil {
+func Encode(msg *Message) ([]byte, error) {
+	if msg == nil || msg.Header == nil {
 		return nil, fmt.Errorf("header is nil")
 	}
 
@@ -41,21 +49,21 @@ func Encode(msg *Message) ([]byte, error) {
 		return nil, err
 	}
 
-	headerLen := uint32(len(headerBytes))
-	bodyLen := uint32(len(bodyBytes))
-
-	total := 2 + 4 + 4 + headerLen + bodyLen
+	total, err := PacketSize(uint64(len(headerBytes)), uint64(len(bodyBytes)))
+	if err != nil {
+		return nil, err
+	}
 	buf := make([]byte, total)
 
 	binary.BigEndian.PutUint16(buf[0:2], Magic)
 
-	binary.BigEndian.PutUint32(buf[2:6], headerLen)
+	binary.BigEndian.PutUint32(buf[2:6], uint32(len(headerBytes)))
 
-	binary.BigEndian.PutUint32(buf[6:10], bodyLen)
+	binary.BigEndian.PutUint32(buf[6:10], uint32(len(bodyBytes)))
 
 	copy(buf[10:], headerBytes)
 
-	copy(buf[10+headerLen:], bodyBytes)
+	copy(buf[10+len(headerBytes):], bodyBytes)
 
 	return buf, nil
 }
@@ -87,15 +95,16 @@ func Decode(data []byte) (*Message, error) {
 	headerLen := binary.BigEndian.Uint32(data[2:6])
 	bodyLen := binary.BigEndian.Uint32(data[6:10])
 
-	totalLen := uint64(10) + uint64(headerLen) + uint64(bodyLen)
-	if totalLen > math.MaxInt {
-		return nil, fmt.Errorf("packet too large")
+	totalLen, err := PacketSize(uint64(headerLen), uint64(bodyLen))
+	if err != nil {
+		return nil, err
 	}
-	if len(data) < int(totalLen) {
+	if len(data) < totalLen {
 		return nil, fmt.Errorf("incomplete packet")
 	}
 
-	headerBytes := data[10 : 10+headerLen]
+	bodyStart := 10 + int(headerLen)
+	headerBytes := data[10:bodyStart]
 
 	headerCodec, err := codec.New(codec.JSON)
 	if err != nil {
@@ -107,7 +116,7 @@ func Decode(data []byte) (*Message, error) {
 		return nil, err
 	}
 
-	bodyBytes := data[10+headerLen : 10+headerLen+bodyLen]
+	bodyBytes := data[bodyStart:totalLen]
 
 	if header.Compression != codec.CompressionNone {
 		bodyBytes, err = codec.Decompress(bodyBytes, header.Compression)

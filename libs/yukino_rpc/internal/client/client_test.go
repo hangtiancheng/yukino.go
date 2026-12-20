@@ -84,3 +84,15 @@ func TestAbandonedStreamReleasesHalfOpenProbe(t *testing.T) {
 		}
 	})
 }
+
+func TestCallerCancellationDoesNotTripBreaker(t *testing.T) {
+	br := breaker.NewCircuitBreaker(1, 1, time.Second)
+	recordOutcome(br, context.Canceled)
+	if !br.Allow() {
+		t.Fatal("cancellation opened the circuit")
+	}
+	recordOutcome(br, context.DeadlineExceeded)
+	if br.Allow() {
+		t.Fatal("timeout should count as failure")
+	}
+}

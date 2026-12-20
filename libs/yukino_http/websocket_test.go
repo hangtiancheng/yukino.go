@@ -99,7 +99,7 @@ func TestWebSocketUpgradeAndEcho(t *testing.T) {
 	}
 	defer conn.Close()
 
-	key := base64.StdEncoding.EncodeToString([]byte("test-key-12345678"))
+	key := base64.StdEncoding.EncodeToString([]byte("test-key-1234567"))
 
 	req := "GET /ws HTTP/1.1\r\n" +
 		"Host: " + addr + "\r\n" +
@@ -241,7 +241,8 @@ func TestWebSocketClosedChannel(t *testing.T) {
 		serverWS = ws
 		wg.Done()
 
-		<-ws.Closed()
+		defer ws.Close()
+		ws.Listen()
 	})
 
 	server := httptest.NewServer(app)
@@ -257,7 +258,11 @@ func TestWebSocketClosedChannel(t *testing.T) {
 	}
 
 	ws.conn.Close()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-serverWS.Closed():
+	case <-time.After(time.Second):
+		t.Fatal("disconnect did not signal Closed")
+	}
 }
 
 type testWSClient struct {
@@ -273,7 +278,7 @@ func dialWS(t *testing.T, serverURL string, path string) *testWSClient {
 		t.Fatal(err)
 	}
 
-	key := base64.StdEncoding.EncodeToString([]byte("test-key-12345678"))
+	key := base64.StdEncoding.EncodeToString([]byte("test-key-1234567"))
 	req := "GET " + path + " HTTP/1.1\r\n" +
 		"Host: " + addr + "\r\n" +
 		"Connection: Upgrade\r\n" +
@@ -499,7 +504,7 @@ func TestWebSocketUpgradeRequiresVersion13(t *testing.T) {
 	}
 	defer conn.Close()
 
-	key := base64.StdEncoding.EncodeToString([]byte("test-key-12345678"))
+	key := base64.StdEncoding.EncodeToString([]byte("test-key-1234567"))
 	req := "GET /ws HTTP/1.1\r\n" +
 		"Host: " + addr + "\r\n" +
 		"Connection: Upgrade\r\n" +
@@ -537,6 +542,82 @@ func TestWebSocketTextUTF8AcrossFragments(t *testing.T) {
 		_, _, err := ws.readMessage(false)
 		if (err == nil) != test.valid {
 			t.Errorf("valid=%v, got %v", test.valid, err)
+		}
+	}
+}
+
+func TestRejectInvalidWebSocketKey(t *testing.T) {
+	for _, key := range []string{"bad!", "YQ=="} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/ws", nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Sec-WebSocket-Version", "13")
+		req.Header.Set("Sec-WebSocket-Key", key)
+		ctx := newContext(rec, req)
+		if _, err := ctx.Upgrade(nil); err == nil || ctx.Status != http.StatusBadRequest {
+			t.Fatalf("key %q reached hijack, status %d, err %v", key, ctx.Status, err)
+		}
+	}
+}
+
+func TestRejectInvalidWebSocketFrames(t *testing.T) {
+	for _, frame := range [][]byte{
+		{0x81, 0xfe, 0, 0, 0, 0, 0, 0},
+		{0x82, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+		{0x88, 0x81, 0, 0, 0, 0, 1},
+		{0x88, 0x82, 0, 0, 0, 0, 3, 237},
+		{0x88, 0x83, 0, 0, 0, 0, 3, 232, 0xff},
+	} {
+		ws := &WSConn{br: bufio.NewReader(strings.NewReader(string(frame)))}
+		if _, _, err := ws.readMessage(false); err != ErrWSInvalidFrame {
+			t.Errorf("frame %x: got %v", frame, err)
+		}
+	}
+}
+
+func TestWebSocketCloseReplySentOnce(t *testing.T) {
+	app := New()
+	app.Get("/ws", func(ctx *Context, next func()) {
+		ws, err := ctx.Upgrade(nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.Close()
+		ws.Listen()
+	})
+	server := httptest.NewServer(app)
+	defer server.Close()
+	client := dialWS(t, server.URL, "/ws")
+	defer client.conn.Close()
+	if err := client.conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeClientFrame(client.conn, CloseMessage, formatClosePayload(1000, "")); err != nil {
+		t.Fatal(err)
+	}
+	if op, _, err := readServerFrame(client.br); err != nil || op != CloseMessage {
+		t.Fatalf("close response = %d, %v", op, err)
+	}
+	if _, err := client.br.ReadByte(); err != io.EOF {
+		t.Fatalf("expected EOF after close reply, got %v", err)
+	}
+}
+
+func TestRejectInvalidOutgoingWebSocketFrames(t *testing.T) {
+	ws := &WSConn{}
+	for _, frame := range []struct {
+		op   int
+		data []byte
+	}{
+		{TextMessage, []byte{0xff}},
+		{PingMessage, make([]byte, 126)},
+		{CloseMessage, formatClosePayload(1005, "")},
+		{15, nil},
+	} {
+		if err := ws.WriteMessage(frame.op, frame.data); err != ErrWSInvalidFrame {
+			t.Errorf("opcode %d: got %v", frame.op, err)
 		}
 	}
 }

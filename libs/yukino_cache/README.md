@@ -226,6 +226,10 @@ Deduplicates concurrent loads for the same key: the first caller executes `fn`, 
 
 `Cache` is a thin wrapper over `Store` providing lazy initialization, hit/miss statistics, and idempotent close. The default `Store` implementation (`lruStore`) uses bucket-sharded dual-level LRU: entries are placed in L1 on write and promoted to L2 on subsequent access, with each bucket independently locked. A background goroutine periodically scans and evicts expired entries.
 
+`OnEvicted` runs synchronously after the cache releases its locks. The callback
+can access the group or store again. Concurrent operations may invoke it at
+the same time, so protect shared state in the callback.
+
 ### ConHashMap
 
 A consistent hash ring with a fixed number of virtual nodes per physical node (`DefaultReplicas`). The key-to-node mapping only changes when nodes are added or removed, keeping cache ownership stable (groupcache semantics).
@@ -366,7 +370,7 @@ The WebSocket connection pushes a JSON snapshot every 2 seconds containing group
 func ValidPeerAddr(addr string) bool       // Basic address validation.
 func HashBKRD(s string) int32              // BKDR hash for bucket selection.
 func MaskOfNextPowOf2(cap uint16) uint16   // Next power-of-two mask.
-func Now() int64                           // Coarse-grained internal clock (nanoseconds).
+func Now() int64                           // Current Unix time (nanoseconds).
 ```
 
 ---
@@ -500,7 +504,7 @@ Key scenarios covered:
 yukino_cache/
   byte_view.go        # ByteView: immutable byte view with defensive copy
   store.go            # Value / Store interfaces, StoreOptions
-  lru.go              # Bucket-sharded dual-level LRU, coarse-grained clock, BKDR hash
+  lru.go              # Bucket-sharded dual-level LRU, BKDR hash
   cache.go            # Cache wrapper: lazy init, hit/miss stats, idempotent close
   group.go            # Group, Getter, global registry, read-through / write propagation / stats
   single_flight.go    # Concurrent same-key load deduplication

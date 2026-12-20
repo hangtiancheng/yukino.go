@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -25,7 +24,7 @@ func (pb *PacketBuffer) Write(data []byte) {
 	pb.lock.Unlock()
 }
 
-func (pb *PacketBuffer) Read() []byte {
+func (pb *PacketBuffer) Read() ([]byte, error) {
 	pb.lock.Lock()
 	defer pb.lock.Unlock()
 
@@ -34,28 +33,32 @@ func (pb *PacketBuffer) Read() []byte {
 	}
 
 	if len(pb.buf) < 10 {
-		return nil
+		return nil, nil
 	}
 
-	headerLen := int(protocol.DecodeHeaderLen(pb.buf[2:6]))
-	bodyLen := int(protocol.DecodeBodyLen(pb.buf[6:10]))
-	totalLen := 10 + headerLen + bodyLen
+	headerLen := uint64(protocol.DecodeHeaderLen(pb.buf[2:6]))
+	bodyLen := uint64(protocol.DecodeBodyLen(pb.buf[6:10]))
+	totalLen, err := protocol.PacketSize(headerLen, bodyLen)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(pb.buf) < totalLen {
-		return nil
+		return nil, nil
 	}
 
 	packet := make([]byte, totalLen)
 	copy(packet, pb.buf[:totalLen])
 
 	pb.buf = pb.buf[totalLen:]
-	return packet
+	return packet, nil
 }
 
 type TCPConnection struct {
-	conn   net.Conn
-	reader *bufio.Reader
-	buffer *PacketBuffer
+	conn    net.Conn
+	reader  *bufio.Reader
+	buffer  *PacketBuffer
+	readErr error // report after draining frames returned alongside the error
 
 	writeLock chan struct{}
 	ctx       context.Context
@@ -78,22 +81,24 @@ func NewTCPConnection(conn net.Conn) *TCPConnection {
 
 func (tc *TCPConnection) Read() (*protocol.Message, error) {
 	for {
-		if packet := tc.buffer.Read(); packet != nil {
-			return protocol.Decode(packet)
-		}
-
-		tmp := make([]byte, BufferSize)
-		n, err := tc.reader.Read(tmp)
+		packet, err := tc.buffer.Read()
 		if err != nil {
-			if err == io.EOF {
-				return nil, err
-			}
 			return nil, err
 		}
-
+		if packet != nil {
+			return protocol.Decode(packet)
+		}
+		if tc.readErr != nil {
+			err := tc.readErr
+			tc.readErr = nil
+			return nil, err
+		}
+		tmp := make([]byte, BufferSize)
+		n, err := tc.reader.Read(tmp)
 		if n > 0 {
 			tc.buffer.Write(tmp[:n])
 		}
+		tc.readErr = err
 	}
 }
 

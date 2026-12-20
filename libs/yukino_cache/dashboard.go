@@ -76,6 +76,7 @@ func serveDashboardConn(ws *yukino_http.WSConn) {
 	}()
 
 	go func() {
+		defer ws.Close()
 		for {
 			var cmd dashboardCommand
 			if err := ws.ReadJSON(&cmd); err != nil {

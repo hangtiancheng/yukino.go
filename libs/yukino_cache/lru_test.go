@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -304,5 +305,78 @@ func TestMaxCapacityAndExpiration(t *testing.T) {
 	}
 	if v, ok := s.Get("k"); !ok || v != testValue("v") {
 		t.Fatalf("get = %v, %v", v, ok)
+	}
+}
+
+func TestLRUReleasesRemovedKeys(t *testing.T) {
+	s := NewStore(StoreOptions{BucketCount: 1, CapPerBucket: 2, Level2Cap: 2, MaxBytes: 8})
+	defer s.Close()
+	for _, key := range []string{"k1", "k2", "k3"} {
+		if err := s.Set(key, testValue("v")); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.Get(key); !ok || !s.Delete(key) {
+			t.Fatal("promotion or deletion failed")
+		}
+	}
+	if err := s.Set("over-budget", testValue("v")); err != nil {
+		t.Fatal(err)
+	}
+	for level, c := range s.caches[0] {
+		if len(c.hashMap) != 0 {
+			t.Errorf("level %d index retains %d removed keys", level, len(c.hashMap))
+		}
+		for _, nd := range c.m {
+			if nd.k != "" || nd.v != nil {
+				t.Errorf("level %d retains removed entry %q", level, nd.k)
+			}
+		}
+	}
+}
+
+func TestShortTTLAcrossPromotion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewStore(StoreOptions{BucketCount: 1})
+		defer s.Close()
+		if err := s.SetWithExpiration("k", testValue("v"), 10*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(9 * time.Millisecond)
+		if _, ok := s.Get("k"); !ok {
+			t.Fatal("expired early")
+		}
+		time.Sleep(time.Millisecond)
+		if _, ok := s.Get("k"); ok {
+			t.Fatal("promoted entry still live at expiration")
+		}
+	})
+}
+
+func TestLRUReusePreservesRecencyAndBytes(t *testing.T) {
+	s := NewStore(StoreOptions{BucketCount: 1, CapPerBucket: 3, Level2Cap: 2})
+	defer s.Close()
+	for range 100 {
+		for _, k := range []string{"a", "b", "c"} {
+			if err := s.Set(k, testValue(k)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !s.Delete("b") {
+			t.Fatal("could not remove middle entry")
+		}
+		for _, k := range []string{"d", "a", "e"} {
+			if err := s.Set(k, testValue(k+k)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var order string
+		s.Walk(func(entry Entry) bool {
+			order += entry.Key
+			return true
+		})
+		if order != "ead" || s.Bytes() != 9 || s.Len() != 3 {
+			t.Fatalf("order = %q, bytes = %d, len = %d", order, s.Bytes(), s.Len())
+		}
+		s.Clear()
 	}
 }

@@ -40,7 +40,17 @@ type ParseError struct {
 }
 
 func (e *ParseError) Error() string {
-	return fmt.Sprintf("skiplist: line %d (%s): %v", e.Line, summarise(e.Record), e.Err)
+	// Codecs such as strconv.Atoi can repeat the entire field in their error.
+	// Keep the original cause available through Unwrap.
+	cause := fmt.Sprint(e.Err)
+	if len(cause) > 256 {
+		end := 256
+		for end > 0 && !utf8.RuneStart(cause[end]) {
+			end--
+		}
+		cause = cause[:end] + "..."
+	}
+	return fmt.Sprintf("skiplist: line %d (%s): %s", e.Line, summarise(e.Record), cause)
 }
 
 // Unwrap exposes the underlying cause to [errors.Is] and [errors.As].

@@ -530,3 +530,21 @@ func TestDailyRollWhenLocalMidnightIsSkipped(t *testing.T) {
 		t.Fatalf("unexpected roll on the same date: %s -> %s", name, file.Name())
 	}
 }
+
+func TestRestartAfterSameSecondRollPreservesOrder(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "app")
+	opts := FileOptions{Now: frozen(time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC))}
+	for _, records := range []string{"aaaa\nbbbb\n", "c\ndd\n"} {
+		file := openFile(t, base, 8, opts)
+		if err := file.Append([]byte(records)); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := joinData(readLogs(t, dir, base)); got != "aaaa\nbbbb\nc\ndd\n" {
+		t.Fatalf("records out of order after restart: %q", got)
+	}
+}

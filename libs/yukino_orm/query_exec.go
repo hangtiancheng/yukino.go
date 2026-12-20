@@ -37,7 +37,13 @@ func rowValues(row any, update bool) ([]string, []any, error) {
 			values[name] = it.Value().Interface()
 		}
 		names = slices.Sorted(maps.Keys(values))
+		seen := make(map[string]bool, len(names))
 		for _, name := range names {
+			key := strings.ToLower(name)
+			if seen[key] {
+				return nil, nil, fmt.Errorf("orm: duplicate column %q", name)
+			}
+			seen[key] = true
 			args = append(args, values[name])
 		}
 	case reflect.Struct:
@@ -120,15 +126,21 @@ func (q *Query) insert(ctx context.Context, rows []any, conflict []string) (sql.
 		if err != nil {
 			return nil, err
 		}
+		conflictKeys := make(map[string]bool, len(conflict))
 		for _, k := range conflict {
-			if !slices.Contains(names, k) {
+			key := strings.ToLower(k)
+			if conflictKeys[key] {
+				return nil, fmt.Errorf("orm: duplicate conflict column %q", k)
+			}
+			if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, k) }) {
 				return nil, fmt.Errorf("orm: missing conflict column %q", k)
 			}
+			conflictKeys[key] = true
 		}
 		stmt += " ON CONFLICT (" + keys + ") DO "
 		var sets []string
 		for _, n := range names {
-			if !slices.Contains(conflict, n) {
+			if !conflictKeys[strings.ToLower(n)] {
 				sets = append(sets, quote(n)+" = excluded."+quote(n))
 			}
 		}

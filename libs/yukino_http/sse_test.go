@@ -214,3 +214,14 @@ func TestSSELineEndings(t *testing.T) {
 		t.Fatalf("stream = %q, want %q", got, want)
 	}
 }
+
+func TestSSESingleLineFields(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := newContext(rec, httptest.NewRequest("GET", "/", nil)).SSE()
+	w.ID("1\r\nid: 2")
+	w.Event("event\ndata: extra", "payload")
+	w.JSON("event\r\rid: 3", true)
+	if got := rec.Body.String(); got != "data: payload\n\ndata: true\n\n" {
+		t.Fatalf("invalid fields altered stream: %q", got)
+	}
+}

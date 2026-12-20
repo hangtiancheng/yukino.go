@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"encoding/binary"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -75,5 +77,19 @@ func TestEncodeDecodeErrors(t *testing.T) {
 	data[bodyStart] ^= 0xff
 	if _, err := Decode(data); err == nil {
 		t.Fatal("expected decompression error")
+	}
+}
+
+func TestPacketSizeChecksWireAndPlatformLimits(t *testing.T) {
+	if _, err := PacketSize(1, 1<<32); err == nil {
+		t.Fatal("body length exceeds wire field")
+	}
+	total, err := PacketSize(math.MaxUint32, 1)
+	if strconv.IntSize == 32 {
+		if err == nil {
+			t.Fatal("packet length exceeds int")
+		}
+	} else if err != nil || uint64(total) != 1<<32+10 {
+		t.Fatalf("packet size = %d, %v", total, err)
 	}
 }

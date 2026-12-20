@@ -3,7 +3,6 @@ package yukino_cache
 import (
 	"math"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -71,43 +70,54 @@ func NewStore(opts StoreOptions) *lruStore {
 	return s
 }
 
+// Collect removals under lock and run user callbacks only after the outer
+// operation has released its bucket, cache and group locks.
+type evictions struct {
+	notify func(string, Value)
+	items  []node
+}
+
+func (e *evictions) add(nd node) {
+	if e != nil && e.notify != nil {
+		e.items = append(e.items, nd)
+	}
+}
+
+func (e *evictions) flush() {
+	for _, nd := range e.items {
+		e.notify(nd.k, nd.v)
+	}
+}
+
 func (s *lruStore) Get(key string) (Value, bool) {
+	e := evictions{notify: s.onEvicted}
+	defer e.flush()
+	return s.get(key, &e)
+}
+
+func (s *lruStore) get(key string, e *evictions) (Value, bool) {
 	idx := HashBKRD(key) & s.mask
 	s.locks[idx].Lock()
 	defer s.locks[idx].Unlock()
 
-	currentTime := Now()
-
-	n1, status1, expireAt := s.caches[idx][0].del(key)
-	if status1 > 0 {
-		v := n1.v
-		n1.v = nil
-		if currentTime >= expireAt {
-			s.caches[idx][1].drop(key)
-			if s.onEvicted != nil {
-				s.onEvicted(key, v)
-			}
+	l1, l2 := s.caches[idx][0], s.caches[idx][1]
+	if nd, ok := l1.take(key); ok {
+		if Now() >= nd.expireAt {
+			e.add(nd)
 			return nil, false
 		}
-
-		s.caches[idx][1].put(key, v, expireAt, s.onEvicted)
-		return v, true
+		l2.put(key, nd.v, nd.expireAt, e)
+		return nd.v, true
 	}
-
-	if n2, idx2 := s.caches[idx][1].peek(key); n2 != nil && n2.expireAt > 0 {
-		if currentTime >= n2.expireAt {
-			v := n2.v
-			s.caches[idx][1].drop(key)
-			if s.onEvicted != nil {
-				s.onEvicted(key, v)
-			}
+	if nd, pos := l2.peek(key); nd != nil {
+		if Now() >= nd.expireAt {
+			expired, _ := l2.take(key)
+			e.add(expired)
 			return nil, false
 		}
-
-		s.caches[idx][1].adjust(idx2, p, n)
-		return n2.v, true
+		l2.moveToFront(pos)
+		return nd.v, true
 	}
-
 	return nil, false
 }
 
@@ -116,87 +126,83 @@ func (s *lruStore) Set(key string, value Value) error {
 }
 
 func (s *lruStore) SetWithExpiration(key string, value Value, expiration time.Duration) error {
-	expireAt := int64(maxExpireAt)
-	if expiration > 0 {
-		if now := Now(); expiration.Nanoseconds() <= maxExpireAt-now {
-			expireAt = now + expiration.Nanoseconds()
-		}
-	}
-
-	idx := HashBKRD(key) & s.mask
-	s.locks[idx].Lock()
-	defer s.locks[idx].Unlock()
-
-	s.caches[idx][0].put(key, value, expireAt, s.onEvicted)
-	s.caches[idx][1].drop(key)
-
-	if s.maxBucketBytes > 0 {
-		for s.caches[idx][0].bytes+s.caches[idx][1].bytes > s.maxBucketBytes {
-			if !s.evictFromBucket(idx) {
-				break
-			}
-		}
-	}
-
+	e := evictions{notify: s.onEvicted}
+	defer e.flush()
+	s.set(key, value, expirationAfter(expiration), &e)
 	return nil
 }
 
-func (s *lruStore) evictFromBucket(idx int32) bool {
-	if s.caches[idx][0].evictOldest(s.onEvicted) {
-		return true
+func expirationAfter(ttl time.Duration) int64 {
+	if ttl > 0 {
+		if now := Now(); now <= maxExpireAt-int64(ttl) {
+			return now + int64(ttl)
+		}
 	}
-	return s.caches[idx][1].evictOldest(s.onEvicted)
+	return maxExpireAt
 }
 
-func (s *lruStore) Delete(key string) bool {
+func (s *lruStore) set(key string, value Value, expireAt int64, e *evictions) {
 	idx := HashBKRD(key) & s.mask
 	s.locks[idx].Lock()
 	defer s.locks[idx].Unlock()
 
-	return s.delete(key, idx)
+	l1, l2 := s.caches[idx][0], s.caches[idx][1]
+	l2.take(key)
+	l1.put(key, value, expireAt, e)
+	for s.maxBucketBytes > 0 && l1.bytes+l2.bytes > s.maxBucketBytes {
+		if !l1.evictOldest(e) && !l2.evictOldest(e) {
+			break
+		}
+	}
+}
+
+func (s *lruStore) Delete(key string) bool {
+	e := evictions{notify: s.onEvicted}
+	defer e.flush()
+	return s.remove(key, &e)
+}
+
+func (s *lruStore) remove(key string, e *evictions) bool {
+	idx := HashBKRD(key) & s.mask
+	s.locks[idx].Lock()
+	defer s.locks[idx].Unlock()
+	for _, level := range s.caches[idx] {
+		if nd, ok := level.take(key); ok {
+			e.add(nd)
+			return true
+		}
+	}
+	return false
 }
 
 func (s *lruStore) Clear() {
-	for i := range s.caches {
+	e := evictions{notify: s.onEvicted}
+	defer e.flush()
+	s.purge(maxExpireAt, &e)
+}
+
+func (s *lruStore) purge(cutoff int64, e *evictions) {
+	for i, levels := range s.caches {
 		s.locks[i].Lock()
-
-		keys := make(map[string]struct{})
-		s.caches[i][0].walk(func(key string, value Value, expireAt int64) bool {
-			keys[key] = struct{}{}
-			return true
-		})
-		s.caches[i][1].walk(func(key string, value Value, expireAt int64) bool {
-			keys[key] = struct{}{}
-			return true
-		})
-		for key := range keys {
-			s.delete(key, int32(i))
+		for _, level := range levels {
+			for key, pos := range level.hashMap {
+				if level.m[pos-1].expireAt <= cutoff {
+					nd, _ := level.take(key)
+					e.add(nd)
+				}
+			}
 		}
-
 		s.locks[i].Unlock()
 	}
 }
 
 func (s *lruStore) Len() int {
 	count := 0
-
-	for i := range s.caches {
+	for i, levels := range s.caches {
 		s.locks[i].Lock()
-
-		seen := make(map[string]struct{})
-		s.caches[i][0].walk(func(key string, value Value, expireAt int64) bool {
-			seen[key] = struct{}{}
-			return true
-		})
-		s.caches[i][1].walk(func(key string, value Value, expireAt int64) bool {
-			seen[key] = struct{}{}
-			return true
-		})
-		count += len(seen)
-
+		count += len(levels[0].hashMap) + len(levels[1].hashMap)
 		s.locks[i].Unlock()
 	}
-
 	return count
 }
 
@@ -256,22 +262,9 @@ func (s *lruStore) Close() {
 	})
 }
 
-var clock, p, n = time.Now().UnixNano(), uint16(0), uint16(1)
+const p, n = uint16(0), uint16(1)
 
-func Now() int64 { return atomic.LoadInt64(&clock) }
-
-func init() {
-	go func() {
-		for {
-			atomic.StoreInt64(&clock, time.Now().UnixNano())
-			for range 9 {
-				time.Sleep(100 * time.Millisecond)
-				atomic.AddInt64(&clock, int64(100*time.Millisecond))
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}()
-}
+func Now() int64 { return time.Now().UnixNano() }
 
 func HashBKRD(s string) (hash int32) {
 	for i := 0; i < len(s); i++ {
@@ -306,6 +299,7 @@ type cache struct {
 	bytes      int64
 	nevict     int64
 	last       uint16
+	free       uint16 // head of the free list, linked through doubleLink[idx][n]
 }
 
 func Create(cap uint16) *cache {
@@ -324,53 +318,28 @@ func entryBytes(key string, val Value) int64 {
 	return int64(len(key)) + int64(val.Len())
 }
 
-func (c *cache) put(key string, val Value, expireAt int64, onEvicted func(string, Value)) int {
-	if idx, ok := c.hashMap[key]; ok {
-		nd := &c.m[idx-1]
-		if nd.expireAt > 0 {
-			c.bytes += entryBytes(key, val) - entryBytes(nd.k, nd.v)
-		} else {
-			c.bytes += entryBytes(key, val)
-		}
+func (c *cache) put(key string, val Value, expireAt int64, e *evictions) {
+	if nd, idx := c.peek(key); nd != nil {
+		c.bytes += entryBytes(key, val) - entryBytes(nd.k, nd.v)
 		nd.v, nd.expireAt = val, expireAt
-		c.adjust(idx, p, n)
-		return 0
+		c.moveToFront(idx)
+		return
 	}
 
-	if c.last == uint16(cap(c.m)) {
-		tail := &c.m[c.doubleLink[0][p]-1]
-		if (*tail).expireAt > 0 {
-			c.bytes -= entryBytes((*tail).k, (*tail).v)
-			c.nevict++
-			if onEvicted != nil {
-				onEvicted((*tail).k, (*tail).v)
-			}
-		}
-
-		delete(c.hashMap, (*tail).k)
-		c.bytes += entryBytes(key, val)
-		c.hashMap[key], (*tail).k, (*tail).v, (*tail).expireAt = c.doubleLink[0][p], key, val, expireAt
-		c.adjust(c.doubleLink[0][p], p, n)
-
-		return 1
+	if len(c.hashMap) == len(c.m) {
+		c.evictOldest(e)
 	}
-
-	c.last++
-	if len(c.hashMap) <= 0 {
-		c.doubleLink[0][p] = c.last
+	idx := c.free
+	if idx != 0 {
+		c.free = c.doubleLink[idx][n]
 	} else {
-		c.doubleLink[c.doubleLink[0][n]][p] = c.last
+		c.last++
+		idx = c.last
 	}
-
-	c.m[c.last-1].k = key
-	c.m[c.last-1].v = val
-	c.m[c.last-1].expireAt = expireAt
-	c.doubleLink[c.last] = [2]uint16{0, c.doubleLink[0][n]}
-	c.hashMap[key] = c.last
-	c.doubleLink[0][n] = c.last
+	c.pushFront(idx)
+	c.m[idx-1] = node{k: key, v: val, expireAt: expireAt}
+	c.hashMap[key] = idx
 	c.bytes += entryBytes(key, val)
-
-	return 1
 }
 
 func (c *cache) peek(key string) (*node, uint16) {
@@ -380,42 +349,34 @@ func (c *cache) peek(key string) (*node, uint16) {
 	return nil, 0
 }
 
-func (c *cache) del(key string) (*node, int, int64) {
-	if idx, ok := c.hashMap[key]; ok && c.m[idx-1].expireAt > 0 {
-		e := c.m[idx-1].expireAt
-		c.bytes -= entryBytes(c.m[idx-1].k, c.m[idx-1].v)
-		c.m[idx-1].expireAt = 0
-		c.adjust(idx, n, p)
-		return &c.m[idx-1], 1, e
+// take unlinks the entry and releases both the key and value. Only live
+// entries remain in the index and the recency list.
+func (c *cache) take(key string) (node, bool) {
+	idx, ok := c.hashMap[key]
+	if !ok {
+		return node{}, false
 	}
-
-	return nil, 0, 0
+	nd := c.m[idx-1]
+	delete(c.hashMap, key)
+	c.m[idx-1] = node{}
+	c.bytes -= entryBytes(nd.k, nd.v)
+	prev, next := c.doubleLink[idx][p], c.doubleLink[idx][n]
+	c.doubleLink[prev][n] = next
+	c.doubleLink[next][p] = prev
+	c.doubleLink[idx] = [2]uint16{0, c.free}
+	c.free = idx
+	return nd, true
 }
 
-func (c *cache) drop(key string) {
-	if nd, st, _ := c.del(key); st > 0 {
-		nd.v = nil
+func (c *cache) evictOldest(e *evictions) bool {
+	idx := c.doubleLink[0][p]
+	if idx == 0 {
+		return false
 	}
-}
-
-func (c *cache) evictOldest(onEvicted func(string, Value)) bool {
-	for idx := c.doubleLink[0][p]; idx != 0; idx = c.doubleLink[idx][p] {
-		nd := &c.m[idx-1]
-		if nd.expireAt <= 0 {
-			continue
-		}
-		c.bytes -= entryBytes(nd.k, nd.v)
-		c.nevict++
-		v := nd.v
-		nd.expireAt = 0
-		nd.v = nil
-		c.adjust(idx, n, p)
-		if onEvicted != nil {
-			onEvicted(nd.k, v)
-		}
-		return true
-	}
-	return false
+	nd, _ := c.take(c.m[idx-1].k)
+	c.nevict++
+	e.add(nd)
+	return true
 }
 
 func (c *cache) walk(walker func(key string, value Value, expireAt int64) bool) {
@@ -426,71 +387,30 @@ func (c *cache) walk(walker func(key string, value Value, expireAt int64) bool) 
 	}
 }
 
-func (c *cache) adjust(idx, f, t uint16) {
-	if c.doubleLink[idx][f] != 0 {
-		c.doubleLink[c.doubleLink[idx][t]][f] = c.doubleLink[idx][f]
-		c.doubleLink[c.doubleLink[idx][f]][t] = c.doubleLink[idx][t]
-		c.doubleLink[idx][f] = 0
-		c.doubleLink[idx][t] = c.doubleLink[0][t]
-		c.doubleLink[c.doubleLink[0][t]][f] = idx
-		c.doubleLink[0][t] = idx
-	}
+func (c *cache) pushFront(idx uint16) {
+	head := c.doubleLink[0][n]
+	c.doubleLink[idx] = [2]uint16{0, head}
+	c.doubleLink[head][p] = idx
+	c.doubleLink[0][n] = idx
 }
 
-func (s *lruStore) delete(key string, idx int32) bool {
-	n1, s1, _ := s.caches[idx][0].del(key)
-	n2, s2, _ := s.caches[idx][1].del(key)
-	deleted := s1 > 0 || s2 > 0
-
-	if deleted && s.onEvicted != nil {
-		if n1 != nil && n1.v != nil {
-			s.onEvicted(key, n1.v)
-		} else if n2 != nil && n2.v != nil {
-			s.onEvicted(key, n2.v)
-		}
+func (c *cache) moveToFront(idx uint16) {
+	prev, next := c.doubleLink[idx][p], c.doubleLink[idx][n]
+	if prev == 0 {
+		return
 	}
-
-	if n1 != nil {
-		n1.v = nil
-	}
-	if n2 != nil {
-		n2.v = nil
-	}
-
-	return deleted
+	c.doubleLink[prev][n] = next
+	c.doubleLink[next][p] = prev
+	c.pushFront(idx)
 }
 
 func (s *lruStore) cleanupLoop() {
 	for {
 		select {
 		case <-s.cleanupTick.C:
-			currentTime := Now()
-
-			for i := range s.caches {
-				s.locks[i].Lock()
-
-				expiredKeys := make(map[string]struct{})
-
-				s.caches[i][0].walk(func(key string, value Value, expireAt int64) bool {
-					if currentTime >= expireAt {
-						expiredKeys[key] = struct{}{}
-					}
-					return true
-				})
-
-				s.caches[i][1].walk(func(key string, value Value, expireAt int64) bool {
-					if currentTime >= expireAt {
-						expiredKeys[key] = struct{}{}
-					}
-					return true
-				})
-
-				for key := range expiredKeys {
-					s.delete(key, int32(i))
-				}
-
-				s.locks[i].Unlock()
-			}
+			e := evictions{notify: s.onEvicted}
+			s.purge(Now(), &e)
+			e.flush()
 		case <-s.closeCh:
 			return
 		}

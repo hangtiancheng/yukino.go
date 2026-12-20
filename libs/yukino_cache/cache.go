@@ -10,7 +10,7 @@ import (
 
 type Cache struct {
 	mu          sync.RWMutex
-	store       Store
+	store       *lruStore
 	opts        CacheOptions
 	hits        atomic.Int64
 	misses      atomic.Int64
@@ -70,24 +70,18 @@ func (c *Cache) ensureInitialized() {
 }
 
 func (c *Cache) Add(key string, value ByteView) {
-	if c.closed.Load() == 1 {
-		log.Printf("Attempted to add to a closed cache: %s", key)
-		return
-	}
-
-	c.ensureInitialized()
-
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.store == nil {
-		return
-	}
-	if err := c.store.Set(key, value); err != nil {
-		log.Printf("Failed to add key %s to cache: %v", key, err)
-	}
+	e := evictions{notify: c.opts.OnEvicted}
+	defer e.flush()
+	c.add(key, value, maxExpireAt, &e)
 }
 
 func (c *Cache) Get(ctx context.Context, key string) (ByteView, bool) {
+	e := evictions{notify: c.opts.OnEvicted}
+	defer e.flush()
+	return c.get(key, &e)
+}
+
+func (c *Cache) get(key string, e *evictions) (ByteView, bool) {
 	if c.closed.Load() == 1 {
 		return ByteView{}, false
 	}
@@ -104,7 +98,7 @@ func (c *Cache) Get(ctx context.Context, key string) (ByteView, bool) {
 		return ByteView{}, false
 	}
 
-	val, found := c.store.Get(key)
+	val, found := c.store.get(key, e)
 	if !found {
 		c.misses.Add(1)
 		return ByteView{}, false
@@ -122,50 +116,60 @@ func (c *Cache) Get(ctx context.Context, key string) (ByteView, bool) {
 }
 
 func (c *Cache) AddWithExpiration(key string, value ByteView, expirationTime time.Time) {
+	e := evictions{notify: c.opts.OnEvicted}
+	defer e.flush()
+	if !expirationTime.After(time.Now()) {
+		return
+	}
+	expireAt := int64(maxExpireAt)
+	if expirationTime.Before(time.Unix(0, maxExpireAt)) {
+		expireAt = expirationTime.UnixNano()
+	}
+	c.add(key, value, expireAt, &e)
+}
+
+func (c *Cache) add(key string, value ByteView, expireAt int64, e *evictions) {
 	if c.closed.Load() == 1 {
-		log.Printf("Attempted to add to a closed cache: %s", key)
 		return
 	}
-
-	expiration := time.Until(expirationTime)
-	if expiration <= 0 {
-		log.Printf("Key %s already expired, not adding to cache", key)
-		return
-	}
-
 	c.ensureInitialized()
-
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.store == nil {
 		return
 	}
-	if err := c.store.SetWithExpiration(key, value, expiration); err != nil {
-		log.Printf("Failed to add key %s to cache with expiration: %v", key, err)
-	}
+	c.store.set(key, value, expireAt, e)
 }
 
 func (c *Cache) Delete(key string) bool {
-	if c.closed.Load() == 1 || c.initialized.Load() == 0 {
-		return false
-	}
+	e := evictions{notify: c.opts.OnEvicted}
+	defer e.flush()
+	return c.remove(key, &e)
+}
 
+func (c *Cache) remove(key string, e *evictions) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.store == nil {
+	if c.closed.Load() == 1 || c.store == nil {
 		return false
 	}
-	return c.store.Delete(key)
+	return c.store.remove(key, e)
 }
 
 func (c *Cache) Clear() {
+	e := evictions{notify: c.opts.OnEvicted}
+	defer e.flush()
+	c.clear(&e)
+}
+
+func (c *Cache) clear(e *evictions) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed.Load() == 1 {
 		return
 	}
 	if c.store != nil {
-		c.store.Clear()
+		c.store.purge(maxExpireAt, e)
 	}
 	c.hits.Store(0)
 	c.misses.Store(0)
@@ -242,7 +246,7 @@ func (c *Cache) Stats() map[string]any {
 		}
 
 		c.mu.RLock()
-		if s, ok := c.store.(*lruStore); ok {
+		if s := c.store; s != nil {
 			stats["bytes"] = s.Bytes()
 			stats["evictions"] = s.Evictions()
 		}

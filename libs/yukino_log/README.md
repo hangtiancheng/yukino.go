@@ -54,8 +54,8 @@ logger.Infof("listening on %s", addr)
 
 `Basename` is a file prefix, not a directory. A second file opened in the same
 second is named `logs/server.YYYYMMDD-HHMMSS.log.000001`. The numeric suffix
-sorts after the original name. An existing file from an earlier process is
-appended to. If that file is already past `RollSize`, the new process opens
+sorts after the original name. A restart in the same second appends
+to the file with the highest existing suffix. If that file is already past `RollSize`, the new process opens
 the next suffix instead of growing it further.
 
 `Open` is the same rolling file without the async queue. It is an `io.Writer`.

@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -95,6 +96,11 @@ func (c *TCPClient) readLoop() {
 	for {
 		msg, err := c.conn.Read()
 		if err != nil {
+			// Only StreamEnd signals a complete stream. Socket EOF means
+			// every outstanding response was interrupted.
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
 			c.fail(err)
 			return
 		}

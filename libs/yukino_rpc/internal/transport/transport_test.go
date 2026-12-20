@@ -125,11 +125,11 @@ func TestTCPConnectionAndPacketBuffer(t *testing.T) {
 	}
 	var pb PacketBuffer
 	pb.Write(encoded[:5])
-	if pkt := pb.Read(); pkt != nil {
+	if pkt, err := pb.Read(); err != nil || pkt != nil {
 		t.Fatal("partial packet should not be ready")
 	}
 	pb.Write(encoded[5:])
-	if pkt := pb.Read(); len(pkt) != len(encoded) {
+	if pkt, err := pb.Read(); err != nil || len(pkt) != len(encoded) {
 		t.Fatalf("packet len = %d, want %d", len(pkt), len(encoded))
 	}
 }
@@ -382,5 +382,55 @@ func TestPoolWaitHonorsContext(t *testing.T) {
 	defer cancel()
 	if _, err := pool.Acquire(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Acquire = %v", err)
+	}
+}
+
+func TestStreamDisconnectBeforeEnd(t *testing.T) {
+	local, remote := net.Pipe()
+	defer remote.Close()
+	client := &TCPClient{conn: NewTCPConnection(local)}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	stream := NewClientStreamConn(ctx, testCodec{})
+	client.streams.Store(uint64(1), stream)
+	go client.readLoop()
+	if err := remote.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out string
+	if err := stream.Recv(&out); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("stream lost without an end frame: %v", err)
+	}
+}
+
+type finalReadConn struct {
+	net.Conn
+	data []byte
+}
+
+func (c *finalReadConn) Read(p []byte) (int, error) {
+	n := copy(p, c.data)
+	c.data = c.data[n:]
+	return n, io.EOF
+}
+
+func TestDrainFramesBeforeReadError(t *testing.T) {
+	frame, err := protocol.Encode(&protocol.Message{Header: &protocol.Header{RequestID: 42}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, remote := net.Pipe()
+	defer remote.Close()
+	conn := NewTCPConnection(&finalReadConn{Conn: local, data: append(frame, frame...)})
+	defer conn.Close()
+	for range 2 {
+		msg, err := conn.Read()
+		if err != nil || msg.Header.RequestID != 42 {
+			t.Fatalf("lost final response: %v, %v", msg, err)
+		}
+	}
+	if _, err := conn.Read(); err != io.EOF {
+		t.Fatalf("expected EOF, got %v", err)
 	}
 }

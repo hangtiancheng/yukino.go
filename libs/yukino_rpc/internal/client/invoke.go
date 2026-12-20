@@ -67,7 +67,7 @@ func (c *Client) InvokeStream(ctx context.Context, service string, method string
 
 	conn, err := c.getPool(addr).Acquire(acquireCtx)
 	if err != nil {
-		br.RecordFailure()
+		recordOutcome(br, err)
 		return nil, err
 	}
 
@@ -83,7 +83,7 @@ func (c *Client) InvokeStream(ctx context.Context, service string, method string
 
 	s, err := conn.OpenStream(ctx, acquireCtx, msg, c.codec)
 	if err != nil {
-		br.RecordFailure()
+		recordOutcome(br, err)
 		return nil, err
 	}
 	return observeStream(s, br), nil
@@ -109,14 +109,23 @@ func (o *observedStream) Recv(msg any) error {
 }
 
 func (o *observedStream) record(err error) {
+	if err == nil {
+		return
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	o.once.Do(func() { recordOutcome(o.br, err) })
+}
+
+func recordOutcome(br *breaker.CircuitBreaker, err error) {
 	switch {
 	case err == nil:
-	case errors.Is(err, io.EOF):
-		o.once.Do(o.br.RecordSuccess)
+		br.RecordSuccess()
 	case errors.Is(err, context.Canceled):
-		o.once.Do(o.br.RecordCancellation)
+		br.RecordCancellation()
 	default:
-		o.once.Do(o.br.RecordFailure)
+		br.RecordFailure()
 	}
 }
 
@@ -146,7 +155,7 @@ func (c *Client) invokeAsync(ctx context.Context, service string, method string,
 
 	conn, err := c.getPool(addr).Acquire(ctx)
 	if err != nil {
-		br.RecordFailure()
+		recordOutcome(br, err)
 		return nil, err
 	}
 
@@ -161,16 +170,10 @@ func (c *Client) invokeAsync(ctx context.Context, service string, method string,
 	}
 	future, err := conn.SendAsyncContext(ctx, req, c.codec)
 	if err != nil {
-		br.RecordFailure()
+		recordOutcome(br, err)
 		return nil, err
 	}
 
-	future.OnComplete(func(err error) {
-		if err != nil {
-			br.RecordFailure()
-			return
-		}
-		br.RecordSuccess()
-	})
+	future.OnComplete(func(err error) { recordOutcome(br, err) })
 	return future, nil
 }

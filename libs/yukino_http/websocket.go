@@ -47,6 +47,7 @@ type WSConn struct {
 	conn           net.Conn
 	br             *bufio.Reader
 	writeMu        sync.Mutex
+	closeSent      bool // protected by writeMu
 	readMu         sync.Mutex
 	closed         chan struct{}
 	once           sync.Once
@@ -95,6 +96,11 @@ func (ctx *Context) Upgrade(opts *UpgradeOptions) (*WSConn, error) {
 	if key == "" {
 		ctx.Throw(http.StatusBadRequest, "missing Sec-WebSocket-Key")
 		return nil, errors.New("websocket: missing key")
+	}
+	nonce, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(nonce) != 16 || len(ctx.Request.Header.Values("Sec-WebSocket-Key")) != 1 {
+		ctx.Throw(http.StatusBadRequest, "invalid Sec-WebSocket-Key")
+		return nil, errors.New("websocket: invalid key")
 	}
 
 	var subprotocol string
@@ -267,19 +273,21 @@ func (ws *WSConn) Ping() error {
 }
 
 func (ws *WSConn) Close() error {
-	ws.once.Do(func() { close(ws.closed) })
-	ws.writeMu.Lock()
-	_ = ws.writeFrame(CloseMessage, formatClosePayload(closeNormal, ""))
-	ws.writeMu.Unlock()
-	return ws.conn.Close()
+	return ws.CloseWithMessage(closeNormal, "")
 }
 
 func (ws *WSConn) CloseWithMessage(code int, text string) error {
 	ws.once.Do(func() { close(ws.closed) })
-	ws.writeMu.Lock()
-	_ = ws.writeFrame(CloseMessage, formatClosePayload(code, text))
-	ws.writeMu.Unlock()
-	return ws.conn.Close()
+	if code < 0 || code > 65535 || len(text) > 123 {
+		_ = ws.conn.Close()
+		return ErrWSInvalidFrame
+	}
+	err := ws.WriteMessage(CloseMessage, formatClosePayload(code, text))
+	closeErr := ws.conn.Close()
+	if err == ErrWSInvalidFrame {
+		return err
+	}
+	return closeErr
 }
 
 func (ws *WSConn) Closed() <-chan struct{} {
@@ -364,12 +372,18 @@ func (ws *WSConn) readFrame() (opcode int, fin bool, payload []byte, err error) 
 			return 0, false, nil, err
 		}
 		length = uint64(binary.BigEndian.Uint16(ext))
+		if length < 126 {
+			return 0, false, nil, ErrWSInvalidFrame
+		}
 	case 127:
 		ext := make([]byte, 8)
 		if _, err := io.ReadFull(ws.br, ext); err != nil {
 			return 0, false, nil, err
 		}
 		length = binary.BigEndian.Uint64(ext)
+		if length <= 65535 {
+			return 0, false, nil, ErrWSInvalidFrame
+		}
 	}
 
 	if opcode < CloseMessage && length > uint64(ws.messageLimit()) {
@@ -388,6 +402,9 @@ func (ws *WSConn) readFrame() (opcode int, fin bool, payload []byte, err error) 
 
 	for i := range payload {
 		payload[i] ^= maskKey[i%4]
+	}
+	if opcode == CloseMessage && !validClosePayload(payload) {
+		return 0, false, nil, ErrWSInvalidFrame
 	}
 
 	return opcode, fin, payload, nil
@@ -443,7 +460,29 @@ func (ws *WSConn) readMessage(callbacks bool) (opcode int, payload []byte, err e
 }
 
 func (ws *WSConn) writeFrame(opcode int, payload []byte) error {
+	if ws.closeSent {
+		return ErrWSClosed
+	}
 	length := len(payload)
+	switch opcode {
+	case TextMessage:
+		if !utf8.Valid(payload) {
+			return ErrWSInvalidFrame
+		}
+	case BinaryMessage:
+	case PingMessage, PongMessage:
+		if length > 125 {
+			return ErrWSInvalidFrame
+		}
+	case CloseMessage:
+		if !validClosePayload(payload) {
+			return ErrWSInvalidFrame
+		}
+		ws.closeSent = true
+	default:
+		return ErrWSInvalidFrame
+	}
+
 	var header []byte
 
 	switch {
@@ -518,6 +557,22 @@ func negotiateSubprotocol(clientHeader string, serverProtocols []string) string 
 		}
 	}
 	return ""
+}
+
+func validClosePayload(payload []byte) bool {
+	if len(payload) == 0 {
+		return true
+	}
+	if len(payload) < 2 || len(payload) > 125 || !utf8.Valid(payload[2:]) {
+		return false
+	}
+	code := binary.BigEndian.Uint16(payload)
+	switch code {
+	case 1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014:
+		return true
+	default:
+		return code >= 3000 && code < 5000
+	}
 }
 
 func parseClosePayload(payload []byte) (int, string) {

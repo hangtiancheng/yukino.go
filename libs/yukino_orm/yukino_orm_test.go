@@ -578,3 +578,28 @@ func TestSQLiteURIAndQuotedColumns(t *testing.T) {
 		t.Fatal("read-only write succeeded")
 	}
 }
+
+func TestRejectAmbiguousMapWrites(t *testing.T) {
+	ctx := t.Context()
+	q := seeded(t).Model(testUser{})
+	if _, err := q.Insert(ctx, map[string]any{"display_name": "A", "DISPLAY_NAME": "B"}); err == nil {
+		t.Error("insert accepted conflicting values for the same column")
+	}
+	if _, err := q.Clone().Where("id", 1).Update(ctx, map[string]int{"age": 20, "AGE": 30}); err == nil {
+		t.Error("update accepted conflicting values for the same column")
+	}
+	if _, err := q.Upsert(ctx, map[string]any{"EMAIL": "a@x", "display_name": "Ada"}, "email"); err != nil {
+		t.Errorf("conflict key should match case-insensitively: %v", err)
+	}
+}
+
+func TestNilBlobFilter(t *testing.T) {
+	ctx := t.Context()
+	q := seeded(t).Model(testUser{})
+	var photo []byte
+	n, err := q.Where("photo", photo).Count(ctx)
+	check(t, err)
+	if n != 2 {
+		t.Fatalf("matched %d NULL photos, want 2", n)
+	}
+}

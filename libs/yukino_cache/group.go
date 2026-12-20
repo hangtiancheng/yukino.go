@@ -153,7 +153,7 @@ func (g *Group) Set(ctx context.Context, key string, value []byte) error {
 	}
 
 	view := ByteView{b: cloneBytes(value)}
-	g.mutate(key, func() { g.store(key, view) })
+	g.mutate(key, func(e *evictions) { g.store(key, view, e) })
 
 	if !isPeerRequest(ctx) {
 		if peers := g.getPeers(); peers != nil {
@@ -172,7 +172,7 @@ func (g *Group) Delete(ctx context.Context, key string) error {
 		return ErrKeyRequired
 	}
 
-	g.mutate(key, func() { g.mainCache.Delete(key) })
+	g.mutate(key, func(e *evictions) { g.mainCache.remove(key, e) })
 
 	if !isPeerRequest(ctx) {
 		if peers := g.getPeers(); peers != nil {
@@ -184,10 +184,12 @@ func (g *Group) Delete(ctx context.Context, key string) error {
 }
 
 // mutate retires older loads before allowing their results to be cached.
-func (g *Group) mutate(key string, fn func()) {
+func (g *Group) mutate(key string, fn func(*evictions)) {
+	e := evictions{notify: g.mainCache.opts.OnEvicted}
+	defer e.flush()
 	g.fillMu.Lock()
 	defer g.fillMu.Unlock()
-	fn()
+	fn(&e)
 	g.loader.m.Delete(key)
 }
 
@@ -221,9 +223,11 @@ func (g *Group) Clear() {
 	if g.closed.Load() == 1 {
 		return
 	}
+	e := evictions{notify: g.mainCache.opts.OnEvicted}
+	defer e.flush()
 	g.fillMu.Lock()
 	defer g.fillMu.Unlock()
-	g.mainCache.Clear()
+	g.mainCache.clear(&e)
 	g.loader.m.Clear()
 	log.Printf("[YukinoCache] cleared cache for group [%s]", g.name)
 }
@@ -247,12 +251,8 @@ func (g *Group) Close() error {
 	return nil
 }
 
-func (g *Group) store(key string, view ByteView) {
-	if g.expiration > 0 {
-		g.mainCache.AddWithExpiration(key, view, time.Now().Add(g.expiration))
-	} else {
-		g.mainCache.Add(key, view)
-	}
+func (g *Group) store(key string, view ByteView, e *evictions) {
+	g.mainCache.add(key, view, expirationAfter(g.expiration), e)
 }
 
 func (g *Group) load(ctx context.Context, key string) (ByteView, error) {
@@ -260,8 +260,10 @@ func (g *Group) load(ctx context.Context, key string) (ByteView, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	e := evictions{notify: g.mainCache.opts.OnEvicted}
+	defer e.flush()
 	viewInterface, err := g.loader.do(ctx, key, func(active *call) (any, error) {
-		if view, ok := g.mainCache.Get(ctx, key); ok {
+		if view, ok := g.mainCache.get(key, &e); ok {
 			return view, nil
 		}
 
@@ -276,7 +278,7 @@ func (g *Group) load(ctx context.Context, key string) (ByteView, error) {
 		g.fillMu.RLock()
 		defer g.fillMu.RUnlock()
 		if current, _ := g.loader.m.Load(key); current == active {
-			g.store(key, view)
+			g.store(key, view, &e)
 		}
 		return view, nil
 	})

@@ -29,7 +29,7 @@ func (ctx *Context) SSE() *SSEWriter {
 
 func (w *SSEWriter) Event(event string, data string) {
 	w.mu.Lock()
-	fmt.Fprintf(w.ctx.Writer, "event: %s\n", event)
+	w.writeEventName(event)
 	w.writeData(data)
 	w.flush()
 	w.mu.Unlock()
@@ -49,14 +49,24 @@ func (w *SSEWriter) JSON(event string, obj any) {
 	}
 	w.mu.Lock()
 	if event != "" {
-		fmt.Fprintf(w.ctx.Writer, "event: %s\n", event)
+		w.writeEventName(event)
 	}
 	fmt.Fprintf(w.ctx.Writer, "data: %s\n\n", bytes)
 	w.flush()
 	w.mu.Unlock()
 }
 
+// An event name occupies a single field. Omit invalid names but keep the data.
+func (w *SSEWriter) writeEventName(event string) {
+	if !strings.ContainsAny(event, "\r\n") {
+		fmt.Fprintf(w.ctx.Writer, "event: %s\n", event)
+	}
+}
+
 func (w *SSEWriter) ID(id string) {
+	if strings.ContainsAny(id, "\r\n\x00") {
+		return
+	}
 	w.mu.Lock()
 	fmt.Fprintf(w.ctx.Writer, "id: %s\n", id)
 	w.flush()

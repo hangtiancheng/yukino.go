@@ -534,3 +534,37 @@ func TestLoadCannotUndoMutation(t *testing.T) {
 		})
 	}
 }
+
+func TestEvictionCallbackCanAccessGroup(t *testing.T) {
+	var g *Group
+	var keys []string
+	g = NewGroup(t.Name(), 0, GetterFunc(func(context.Context, string) ([]byte, error) {
+		return []byte("v"), nil
+	}), WithCacheOptions(CacheOptions{
+		BucketCount: 1, CapPerBucket: 1,
+		OnEvicted: func(key string, value Value) {
+			keys = append(keys, key)
+			_ = g.Stats()
+			if key == "a" {
+				_ = g.Delete(t.Context(), "b")
+			}
+		},
+	}))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer g.Close()
+		_ = g.Set(t.Context(), "a", []byte("v"))
+		_, _ = g.Get(t.Context(), "b")
+		_ = g.Set(t.Context(), "c", []byte("v"))
+		g.Clear()
+	}()
+	select {
+	case <-done:
+		if fmt.Sprint(keys) != "[a b c]" {
+			t.Fatalf("evictions = %v", keys)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("eviction callback blocked")
+	}
+}

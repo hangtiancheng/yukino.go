@@ -58,7 +58,7 @@ func writeRecords[K, V any](w io.Writer, entries []Entry[K, V], format Format[K,
 		}
 		valueText, err := format.Value.Encode(entry.Value)
 		if err != nil {
-			return fmt.Errorf("skiplist: encoding value of key %q: %w", keyText, err)
+			return fmt.Errorf("skiplist: encoding value of key %s: %w", summarise(keyText), err)
 		}
 
 		record.Reset()

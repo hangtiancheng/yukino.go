@@ -55,7 +55,9 @@ func parseCondition(args ...any) (predicate, error) {
 	value := args[len(args)-1]
 	switch op {
 	case "=", "==", "<>", "!=", "<", ">", "<=", ">=", "LIKE", "NOT LIKE", "ILIKE":
-		if value == nil || reflect.ValueOf(value).Kind() == reflect.Pointer && reflect.ValueOf(value).IsNil() {
+		v := reflect.ValueOf(value)
+		blob := v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8
+		if value == nil || (v.Kind() == reflect.Pointer || blob) && v.IsNil() {
 			switch op {
 			case "=", "==":
 				p.expr = col + " IS NULL"

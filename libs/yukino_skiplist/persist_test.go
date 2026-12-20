@@ -624,3 +624,15 @@ func TestDumpFilePreservesPrivateMode(t *testing.T) {
 		t.Fatalf("replacement mode = %o, want 600", got)
 	}
 }
+
+func TestParseErrorBoundsCodecMessage(t *testing.T) {
+	record := "key:" + strings.Repeat("x", 4096)
+	_, err := Load(strings.NewReader(record), NewFormat(StringCodec(), IntCodec()))
+	var parse *ParseError
+	if !errors.As(err, &parse) || parse.Record != record || !errors.Is(err, strconv.ErrSyntax) {
+		t.Fatal("expected original record and codec error")
+	}
+	if n := len(err.Error()); n > 512 {
+		t.Fatalf("error including codec message is %d bytes", n)
+	}
+}
