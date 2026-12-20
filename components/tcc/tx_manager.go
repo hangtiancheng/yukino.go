@@ -163,17 +163,49 @@ func (t *TXManager) batchAdvanceProgress(ctx context.Context, txs []*Transaction
 	return ctx.Err()
 }
 
+func validateComponents(tx *Transaction, expected ComponentEntities) error {
+	seen := make(map[string]bool, len(tx.Components))
+	for _, c := range tx.Components {
+		if c == nil || c.ComponentID == "" || seen[c.ComponentID] {
+			return errors.New("invalid transaction component")
+		}
+		seen[c.ComponentID] = true
+	}
+	if expected != nil {
+		if len(seen) != len(expected) {
+			return errors.New("unexpected transaction component count")
+		}
+		for _, e := range expected {
+			if !seen[e.Component.ID()] {
+				return errors.New("unexpected transaction component")
+			}
+		}
+	}
+	return nil
+}
+
+func callComponent(call func() (*TCCResp, error)) (resp *TCCResp, err error) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = fmt.Errorf("component panicked: %v", fault)
+		}
+	}()
+	return call()
+}
+
 func (t *TXManager) advanceProgress(ctx context.Context, tx *Transaction) (bool, error) {
+	return t.advanceTransaction(ctx, tx, nil)
+}
+
+func (t *TXManager) advanceTransaction(ctx context.Context, tx *Transaction, expected ComponentEntities) (bool, error) {
 	if tx == nil || tx.TXID == "" || len(tx.Components) == 0 {
 		return false, errors.New("invalid transaction")
 	}
+	if err := validateComponents(tx, expected); err != nil {
+		return false, err
+	}
 	if tx.Status == TXSuccessful || tx.Status == TXFailure {
 		return tx.Status == TXSuccessful, nil
-	}
-	for _, component := range tx.Components {
-		if component == nil || component.ComponentID == "" {
-			return false, errors.New("invalid transaction component")
-		}
 	}
 	status := tx.getStatus(time.Now().Add(-t.opts.Timeout))
 	if status == TXHanging {
@@ -186,12 +218,12 @@ func (t *TXManager) advanceProgress(ctx context.Context, tx *Transaction) (bool,
 		if err != nil {
 			return false, err
 		}
-		var resp *TCCResp
-		if success {
-			resp, err = components[0].Confirm(ctx, tx.TXID)
-		} else {
-			resp, err = components[0].Cancel(ctx, tx.TXID)
-		}
+		resp, err := callComponent(func() (*TCCResp, error) {
+			if success {
+				return components[0].Confirm(ctx, tx.TXID)
+			}
+			return components[0].Cancel(ctx, tx.TXID)
+		})
 		if err != nil {
 			return false, err
 		}
@@ -214,7 +246,9 @@ func (t *TXManager) twoPhaseCommit(ctx context.Context, txID string, componentEn
 	for i, entity := range componentEntities {
 		wg.Go(func() {
 			id := entity.Component.ID()
-			resp, err := entity.Component.Try(tryCtx, &TCCReq{ComponentID: id, TXID: txID, Data: entity.Request})
+			resp, err := callComponent(func() (*TCCResp, error) {
+				return entity.Component.Try(tryCtx, &TCCReq{ComponentID: id, TXID: txID, Data: entity.Request})
+			})
 			accepted := err == nil && tryCtx.Err() == nil && resp != nil && resp.ACK && resp.ComponentID == id && resp.TXID == txID
 			if !accepted {
 				cancel()
@@ -239,7 +273,7 @@ func (t *TXManager) twoPhaseCommit(ctx context.Context, txID string, componentEn
 	}
 	var committed bool
 	if err == nil {
-		committed, err = t.advanceProgress(commitCtx, tx)
+		committed, err = t.advanceTransaction(commitCtx, tx, componentEntities)
 	}
 	return committed, errors.Join(errors.Join(updateErrors...), err)
 }

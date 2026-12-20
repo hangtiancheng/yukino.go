@@ -130,15 +130,27 @@ func (r *RedLock) Lock(ctx context.Context) error {
 	r.validUntil = started.Add(r.expireDuration - leaseDrift(r.expireDuration))
 	successes := 0
 	for i, reply := range replies {
-		if reply == 1 && errs[i] == nil {
+		if errs[i] != nil {
+			continue
+		}
+		switch reply {
+		case 1:
 			successes++
+		case 0:
+		default:
+			errs[i] = fmt.Errorf("unexpected redis SET reply: %d", reply)
 		}
 	}
 	if successes >= len(r.clients)/2+1 && ctx.Err() == nil && time.Now().Before(r.validUntil) {
 		r.held = true
 		return nil
 	}
-	failure := errors.Join(append([]error{ErrLockAcquiredByOthers, ctx.Err()}, errs...)...)
+	failure := errors.Join(ctx.Err(), errors.Join(errs...))
+	if !time.Now().Before(r.validUntil) {
+		failure = errors.Join(ErrLockLost, failure)
+	} else if failure == nil {
+		failure = ErrLockAcquiredByOthers
+	}
 	return errors.Join(failure, r.release(ctx))
 }
 
@@ -154,13 +166,7 @@ func (r *RedLock) release(ctx context.Context) error {
 		wg.Go(func() {
 			nodeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.singleNodesTimeout)
 			defer cancel()
-			reply, err := client.Eval(nodeCtx, LuaCheckAndDeleteDistributionLock, 1, []any{r.key, r.token})
-			if err == nil {
-				ret, ok := reply.(int64)
-				if !ok || (ret != 0 && ret != 1) {
-					err = fmt.Errorf("unexpected redis release reply: %v", reply)
-				}
-			}
+			_, err := releaseToken(nodeCtx, client, r.key, r.token)
 			errs[i] = err
 		})
 	}
@@ -220,8 +226,9 @@ func (r *RedLock) DelayExpire(ctx context.Context, seconds int64) error {
 		}
 	}
 	if successes < len(r.clients)/2+1 || ctx.Err() != nil || !time.Now().Before(previous) || !time.Now().Before(r.validUntil) {
-		r.held = false
-		return errors.Join(append([]error{ErrLockLost, ctx.Err()}, errs...)...)
+		// A minority may have accepted the longer lease. Release all copies
+		// before allowing reacquisition and keep the token if cleanup is uncertain.
+		return errors.Join(ErrLockLost, ctx.Err(), errors.Join(errs...), r.release(ctx))
 	}
 	return nil
 }

@@ -3,12 +3,14 @@ package lsm_tree
 import (
 	"os"
 	"path"
+	"sync"
 
 	"github.com/hangtiancheng/yukino.go/components/lsm_tree/filter"
 	"github.com/hangtiancheng/yukino.go/components/lsm_tree/memtable"
 )
 
 type Config struct {
+	filterMu sync.RWMutex
 	Dir      string
 	MaxLevel int
 

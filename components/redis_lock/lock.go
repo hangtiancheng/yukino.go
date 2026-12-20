@@ -104,7 +104,7 @@ func (r *RedisLock) lockWithToken(ctx context.Context, token string) (err error)
 		if err != nil {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
 			defer cancel()
-			_, cleanupErr := r.client.Eval(cleanupCtx, LuaCheckAndDeleteDistributionLock, 1, []any{r.getLockKey(), token})
+			_, cleanupErr := releaseToken(cleanupCtx, r.client, r.getLockKey(), token)
 			if cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("lock cleanup: %w", cleanupErr))
 			}
@@ -313,13 +313,9 @@ func (r *RedisLock) Unlock(ctx context.Context) error {
 	}
 	commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	reply, err := r.client.Eval(commandCtx, LuaCheckAndDeleteDistributionLock, 1, []any{r.getLockKey(), r.token})
+	ret, err := releaseToken(commandCtx, r.client, r.getLockKey(), r.token)
 	if err != nil {
 		return err
-	}
-	ret, ok := reply.(int64)
-	if !ok || (ret != 0 && ret != 1) {
-		return fmt.Errorf("unexpected redis release reply: %v", reply)
 	}
 	r.token = ""
 	r.validUntil = time.Time{}
@@ -351,3 +347,15 @@ func (r *RedisLock) stopWatchDog() {
 	}
 }
 func (r *RedisLock) getLockKey() string { return RedisLockKeyPrefix + r.key }
+
+func releaseToken(ctx context.Context, client LockClient, key, token string) (int64, error) {
+	reply, err := client.Eval(ctx, LuaCheckAndDeleteDistributionLock, 1, []any{key, token})
+	if err != nil {
+		return 0, err
+	}
+	ret, ok := reply.(int64)
+	if !ok || (ret != 0 && ret != 1) {
+		return 0, fmt.Errorf("unexpected redis release reply: %v", reply)
+	}
+	return ret, nil
+}

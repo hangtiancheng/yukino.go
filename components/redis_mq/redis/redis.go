@@ -46,7 +46,7 @@ func NewClient(network, address, password string, opts ...ClientOption) *Client 
 		Addr:            c.opts.address,
 		Password:        c.opts.password,
 		PoolSize:        c.opts.maxActive,
-		MinIdleConns:    c.opts.maxIdle,
+		MaxIdleConns:    c.opts.maxIdle,
 		ConnMaxIdleTime: time.Duration(c.opts.idleTimeoutSeconds) * time.Second,
 	})
 	c.client = client
@@ -93,17 +93,28 @@ func (c *Client) XACK(ctx context.Context, topic, groupID, msgID string) error {
 }
 
 func (c *Client) XReadGroupPending(ctx context.Context, groupID, consumerID, topic string) ([]*MsgEntity, error) {
-	return c.xReadGroup(ctx, groupID, consumerID, topic, 0, true)
+	return c.XReadGroupPendingAfter(ctx, groupID, consumerID, topic, "0-0")
+}
+
+// XReadGroupPendingAfter reads this consumer's pending entries after an exclusive ID.
+func (c *Client) XReadGroupPendingAfter(ctx context.Context, groupID, consumerID, topic, after string) ([]*MsgEntity, error) {
+	if after == "" {
+		after = "0-0"
+	}
+	if after == ">" {
+		return nil, errors.New("pending cursor must be a message ID")
+	}
+	return c.xReadGroup(ctx, groupID, consumerID, topic, after, -1)
 }
 
 func (c *Client) XReadGroup(ctx context.Context, groupID, consumerID, topic string, timeoutMilliSeconds int) ([]*MsgEntity, error) {
-	if timeoutMilliSeconds <= 0 {
+	if timeoutMilliSeconds <= 0 || int64(timeoutMilliSeconds) > int64((1<<63-1)/time.Millisecond) {
 		return nil, errors.New("redis XREADGROUP timeout must be positive")
 	}
-	return c.xReadGroup(ctx, groupID, consumerID, topic, timeoutMilliSeconds, false)
+	return c.xReadGroup(ctx, groupID, consumerID, topic, ">", time.Duration(timeoutMilliSeconds)*time.Millisecond)
 }
 
-func (c *Client) xReadGroup(ctx context.Context, groupID, consumerID, topic string, timeoutMilliSeconds int, pending bool) ([]*MsgEntity, error) {
+func (c *Client) xReadGroup(ctx context.Context, groupID, consumerID, topic, cursor string, block time.Duration) ([]*MsgEntity, error) {
 	if groupID == "" || consumerID == "" || topic == "" {
 		return nil, errors.New("redis XREADGROUP groupID/consumerID/topic can't be empty")
 	}
@@ -112,14 +123,9 @@ func (c *Client) xReadGroup(ctx context.Context, groupID, consumerID, topic stri
 		Group:    groupID,
 		Count:    1,
 		Consumer: consumerID,
-		Streams:  []string{topic, "0-0"},
+		Streams:  []string{topic, cursor},
+		Block:    block,
 	}
-	if !pending {
-		args.Streams = []string{topic, ">"}
-		args.Count = 1
-		args.Block = time.Duration(timeoutMilliSeconds) * time.Millisecond
-	}
-
 	streams, err := c.client.XReadGroup(ctx, args).Result()
 	if err != nil {
 		if errors.Is(err, go_redis.Nil) {
@@ -134,6 +140,13 @@ func (c *Client) xReadGroup(ctx context.Context, groupID, consumerID, topic stri
 	var msgs []*MsgEntity
 	for _, stream := range streams {
 		for _, m := range stream.Messages {
+			// XDEL and trimming can leave a pending ID without any stream fields.
+			if m.Values == nil {
+				if err := c.XACK(ctx, topic, groupID, m.ID); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			key, val := parseStreamValues(m.Values)
 			msgs = append(msgs, &MsgEntity{
 				MsgID: m.ID,
@@ -197,7 +210,7 @@ func (c *Client) SetNEX(ctx context.Context, key, value string, expireSeconds in
 	if key == "" || value == "" {
 		return -1, errors.New("redis SET keyNX or value can't be empty")
 	}
-	if expireSeconds <= 0 {
+	if expireSeconds <= 0 || expireSeconds > int64((1<<63-1)/time.Second) {
 		return -1, errors.New("redis SET NX expiration must be positive")
 	}
 

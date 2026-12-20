@@ -3,11 +3,13 @@ package redis_mq
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/hangtiancheng/yukino.go/components/redis_mq/redis"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 func newManualConsumer(t *testing.T, client *redis.Client, cb MsgCallback, opts ...ConsumerOption) *Consumer {
@@ -302,5 +304,69 @@ func TestDeadLetterKeepsOriginalMessageAndStopsRetries(t *testing.T) {
 	}
 	if got := mb.delivered(); len(got) != 2 || *got[0] != original || *got[1] != original {
 		t.Fatalf("wrong dead letters: %+v", got)
+	}
+}
+
+func TestCancelledBatchDoesNotConsumeRetries(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	calls := 0
+	c := newManualConsumer(t, nil, func(context.Context, *redis.MsgEntity) error {
+		calls++
+		cancel()
+		return errors.New("failed")
+	})
+	defer c.stop()
+	c.handlerMsgs(ctx, []*redis.MsgEntity{{MsgID: "1-0"}, {MsgID: "2-0"}})
+	if calls != 1 || c.failureCounts["2-0"] != 0 {
+		t.Fatalf("calls=%d failures=%v", calls, c.failureCounts)
+	}
+}
+
+func TestRedisPendingAdvancesPastUnackedMessage(t *testing.T) {
+	addr := os.Getenv("REDIS_TEST_ADDR")
+	if addr == "" {
+		t.Skip("set REDIS_TEST_ADDR to test against Redis")
+	}
+	client := goredis.NewClient(&goredis.Options{Addr: addr})
+	defer client.Close()
+	c := newManualConsumer(t, redis.NewUniversalClient(client), nil)
+	defer c.stop()
+	c.topic = t.TempDir()
+	ctx := t.Context()
+	defer client.Del(ctx, c.topic)
+	if err := c.client.XGroupCreate(ctx, c.topic, c.groupID); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"one", "two"} {
+		if _, err := c.client.XADD(ctx, c.topic, 10, "k", v); err != nil {
+			t.Fatal(err)
+		}
+		if msgs, err := c.receive(); err != nil || len(msgs) != 1 {
+			t.Fatalf("receive: %v, %v", msgs, err)
+		}
+	}
+	for _, want := range []string{"one", "two", "", "one"} {
+		msgs, err := c.receivePending()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && len(msgs) == 0 {
+			continue
+		}
+		if len(msgs) != 1 || msgs[0].Val != want {
+			t.Fatalf("want %q, got %+v", want, msgs)
+		}
+	}
+
+	// Redis keeps a pending ID with a nil payload after its stream entry is deleted.
+	if err := client.XDel(ctx, c.topic, c.pendingCursor).Err(); err != nil {
+		t.Fatal(err)
+	}
+	c.pendingCursor = ""
+	if msgs, err := c.receivePending(); err != nil || len(msgs) != 0 {
+		t.Fatalf("deleted pending message delivered: %v %v", msgs, err)
+	}
+	if msgs, err := c.receivePending(); err != nil || len(msgs) != 1 || msgs[0].Val != "two" {
+		t.Fatalf("remaining message: %v %v", msgs, err)
 	}
 }

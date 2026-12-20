@@ -324,3 +324,38 @@ func TestFailedAddCompensatesSuccessfulMoves(t *testing.T) {
 		t.Fatalf("nodes: %v, %v", nodes, err)
 	}
 }
+
+type failReplicaDelete struct{ HashRing }
+
+func (r failReplicaDelete) DeleteNodeToReplica(ctx context.Context, id string) error {
+	if err := r.HashRing.DeleteNodeToReplica(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("lost response")
+}
+
+func TestRemoveRollbackAfterReplicaDelete(t *testing.T) {
+	ring := failReplicaDelete{local.NewSkiplistHashRing()}
+	rec := &recordingMigrator{}
+	ch := NewConsistentHash(ring, newStubEncryptor(map[string]int32{"a_0": 100, "b_0": 100, "key": 80}), rec.migrate, WithReplicas(1))
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		if err := ch.AddNode(ctx, id, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, err := ch.GetNode(ctx, "key"); err != nil || id != "a" {
+		t.Fatalf("owner %q: %v", id, err)
+	}
+	if err := ch.RemoveNode(ctx, "a"); err == nil {
+		t.Fatal("expected remove failure")
+	}
+	nodes, _ := ring.Nodes(ctx)
+	owners, _ := ring.Node(ctx, 100)
+	a, _ := ring.DataKeys(ctx, "a")
+	b, _ := ring.DataKeys(ctx, "b")
+	calls := rec.callsSince(0)
+	if _, ok := a["key"]; !ok || len(b) != 0 || nodes["a"] != 1 || len(owners) != 2 || owners[0] != "a_0" || len(calls) != 0 {
+		t.Fatalf("rollback: nodes=%v owners=%v a=%v b=%v migrations=%v", nodes, owners, a, b, calls)
+	}
+}

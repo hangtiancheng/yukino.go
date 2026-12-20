@@ -1,6 +1,10 @@
 package http
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func Test_getCompleteURL(t *testing.T) {
 	tests := []struct {
@@ -21,5 +25,13 @@ func Test_getCompleteURL(t *testing.T) {
 				t.Fatalf("getCompleteURL() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestNoContentCallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer server.Close()
+	if err := NewClient().JSONPost(t.Context(), server.URL, nil, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 }

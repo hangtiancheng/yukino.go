@@ -32,21 +32,21 @@ const (
 	   local indexKey = KEYS[2]
 	   local maxScore = ARGV[1]
 	   local targets = redis.call('zrangebyscore',zsetKey,'-inf',maxScore,'limit',0,1000)
-	   local decoded = {}
-	   for i, taskJSON in ipairs(targets) do
+	   local claimed = {}
+	   local invalid = 0
+	   for _, taskJSON in ipairs(targets) do
 	       local ok, task = pcall(cjson.decode,taskJSON)
 	       if not ok or type(task) ~= 'table' or type(task.key) ~= 'string' or task.key == '' then
-	           return redis.error_reply('invalid time wheel task payload')
-	       end
-	       decoded[i] = task
-	   end
-	   for i, taskJSON in ipairs(targets) do
-	       local task = decoded[i]
-	       if redis.call('hget',indexKey,task.key) == taskJSON then
+	           invalid = invalid + 1
+	       elseif redis.call('hget',indexKey,task.key) == taskJSON then
 	           redis.call('hdel',indexKey,task.key)
+	           claimed[#claimed+1] = taskJSON
 	       end
 	       redis.call('zrem',zsetKey,taskJSON)
 	   end
-	   return targets
+	   if invalid > 0 then
+	       redis.log(redis.LOG_WARNING, 'discarded invalid time wheel tasks: ' .. invalid)
+	   end
+	   return claimed
 	`
 )

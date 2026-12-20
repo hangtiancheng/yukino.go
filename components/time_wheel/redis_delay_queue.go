@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -196,7 +197,8 @@ func (r *RedisDelayQueue) addTaskPreCheck(task *RedisDelayTask) error {
 	if task.Method != http.MethodGet && task.Method != http.MethodPost {
 		return fmt.Errorf("invalid method: %s", task.Method)
 	}
-	if !strings.HasPrefix(task.CallbackURL, "http://") && !strings.HasPrefix(task.CallbackURL, "https://") {
+	u, err := url.Parse(task.CallbackURL)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return fmt.Errorf("invalid url: %s", task.CallbackURL)
 	}
 	return nil
@@ -222,10 +224,12 @@ func (r *RedisDelayQueue) getExecutableTasks(ctx context.Context) ([]*RedisDelay
 		decoder := json.NewDecoder(strings.NewReader(toString(replies[i])))
 		decoder.UseNumber()
 		if err := decoder.Decode(&task); err != nil {
-			return nil, fmt.Errorf("unmarshal claimed time wheel task: %w", err)
+			slog.Error("invalid claimed time wheel task", "error", err)
+			continue
 		}
 		if task.Key == "" {
-			return nil, fmt.Errorf("claimed time wheel task has no key")
+			slog.Error("claimed time wheel task has no key")
+			continue
 		}
 		tasks = append(tasks, &task)
 	}

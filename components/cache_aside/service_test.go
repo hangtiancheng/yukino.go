@@ -372,3 +372,35 @@ func TestCacheSentinelRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+type pausedReadDB struct {
+	*fakeDB
+	read, resume chan struct{}
+}
+
+func (d *pausedReadDB) Get(ctx context.Context, obj Object) error {
+	err := d.fakeDB.Get(ctx, obj)
+	close(d.read)
+	<-d.resume
+	return err
+}
+
+func TestLateReadCannotRefillAfterPut(t *testing.T) {
+	for _, rows := range []map[string]string{{}, {"k": "old"}} {
+		c := newFakeCache()
+		db := &pausedReadDB{&fakeDB{rows: rows}, make(chan struct{}), make(chan struct{})}
+		s := newTestService(c, db)
+		done := make(chan struct{})
+		go func() { defer close(done); s.Get(t.Context(), &testObject{key: "k"}) }()
+		<-db.read
+		if err := s.Put(t.Context(), &testObject{key: "k", data: "new"}); err != nil {
+			t.Fatal(err)
+		}
+		waitForEnable(t, c)
+		close(db.resume)
+		<-done
+		if v, ok := c.value("k"); ok {
+			t.Errorf("stale cache value %q", v)
+		}
+	}
+}

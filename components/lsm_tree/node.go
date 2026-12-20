@@ -56,7 +56,10 @@ func (n *Node) Get(key []byte) ([]byte, bool, error) {
 	if bitmap == nil {
 		return nil, false, nil
 	}
-	if ok = n.conf.Filter.Exist(bitmap, key); !ok {
+	n.conf.filterMu.RLock()
+	ok = n.conf.Filter.Exist(bitmap, key)
+	n.conf.filterMu.RUnlock()
+	if !ok {
 		return nil, false, nil
 	}
 

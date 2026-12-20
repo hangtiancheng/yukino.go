@@ -12,9 +12,6 @@ func (r *raft) becomeLeader() {
 
 	lastIndex := r.raftLog.lastIndex()
 	for id := range r.prs {
-		if id == r.id {
-			continue
-		}
 		r.prs[id] = &Progress{Next: lastIndex + 1}
 	}
 
@@ -94,7 +91,7 @@ func stepLeader(r *raft, m Message) {
 			return
 		}
 
-		if pr.maybeUpdate(m.LogIndex) && r.maybeCommit() {
+		if m.LogIndex <= r.raftLog.lastIndex() && pr.maybeUpdate(m.LogIndex) && r.maybeCommit() {
 			r.broadcastAppend()
 		}
 
@@ -106,28 +103,32 @@ func stepLeader(r *raft, m Message) {
 			return
 		}
 
-		acks := r.readOnly.recvAck(string(m.Context), m.From)
-		if len(acks) < r.quorum() {
-			return
-		}
+		r.readOnly.recvAck(string(m.Context), m.From)
+		r.completeReadIndex(string(m.Context))
+	}
+}
 
-		for _, rs := range r.readOnly.advance(string(m.Context)) {
-			req := rs.req
-			if req.From == None || req.From == r.id {
-				r.readStates = append(r.readStates, ReadState{
-					Index:      rs.index,
-					RequestCtx: req.Entries[0].Data,
-				})
-				continue
-			}
-
-			r.send(Message{
-				To:       req.From,
-				Type:     MsgReadIndexResp,
-				LogIndex: rs.index,
-				Entries:  req.Entries,
+func (r *raft) completeReadIndex(ctx string) {
+	pending := r.readOnly.pendingReadIndex[ctx]
+	if pending == nil || len(pending.acks) < r.quorum() {
+		return
+	}
+	for _, rs := range r.readOnly.advance(ctx) {
+		req := rs.req
+		if req.From == None || req.From == r.id {
+			r.readStates = append(r.readStates, ReadState{
+				Index:      rs.index,
+				RequestCtx: req.Entries[0].Data,
 			})
+			continue
 		}
+
+		r.send(Message{
+			To:       req.From,
+			Type:     MsgReadIndexResp,
+			LogIndex: rs.index,
+			Entries:  req.Entries,
+		})
 	}
 }
 

@@ -449,3 +449,45 @@ func TestRecoveryRejectsInvalidComponents(t *testing.T) {
 		t.Fatal("expected invalid component error")
 	}
 }
+
+type incompleteStore struct{ TXStore }
+
+func (s incompleteStore) GetTX(ctx context.Context, id string) (*Transaction, error) {
+	tx, err := s.TXStore.GetTX(ctx, id)
+	if err == nil {
+		tx.Components = tx.Components[:1]
+	}
+	return tx, err
+}
+func TestIncompleteRecordCannotCommit(t *testing.T) {
+	store := incompleteStore{newMockTXStore()}
+	m := NewTXManager(store)
+	defer m.Stop()
+	for _, id := range []string{"a", "b"} {
+		if err := m.Register(newMockComponent(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, ok, err := m.Transaction(t.Context(), &RequestEntity{ComponentID: "a"}, &RequestEntity{ComponentID: "b"})
+	tx, getErr := store.TXStore.GetTX(t.Context(), id)
+	if err == nil || ok || getErr != nil || tx.Status != TXHanging {
+		t.Fatalf("committed=%t err=%v tx=%v", ok, err, tx)
+	}
+}
+
+type panicTry struct{ TCCComponent }
+
+func (p panicTry) Try(context.Context, *TCCReq) (*TCCResp, error) { panic("try failed") }
+func TestPanickingTryIsCancelled(t *testing.T) {
+	store := newMockTXStore()
+	m := NewTXManager(store)
+	defer m.Stop()
+	if err := m.Register(panicTry{newMockComponent("a")}); err != nil {
+		t.Fatal(err)
+	}
+	id, ok, err := m.Transaction(t.Context(), &RequestEntity{ComponentID: "a"})
+	tx, getErr := store.GetTX(t.Context(), id)
+	if ok || getErr != nil || tx.Status != TXFailure {
+		t.Fatalf("committed=%t err=%v tx=%v", ok, err, tx)
+	}
+}

@@ -51,3 +51,68 @@ func Test_SSTWriter(t *testing.T) {
 		t.Errorf("invalid index2: %+v", index[2])
 	}
 }
+
+func TestInterleavedSSTWriters(t *testing.T) {
+	conf, err := NewConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writers := make(map[string]*SSTWriter)
+	for _, name := range []string{"0_1.sst", "0_2.sst"} {
+		w, err := NewSSTWriter(name, conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Close()
+		w.Append([]byte(name), []byte("v"))
+		writers[name] = w
+	}
+	for name, w := range writers {
+		_, filters, _ := w.Finish()
+		if w.Err() != nil || len(filters) != 1 || !conf.Filter.Exist(filters[0], []byte(name)) {
+			t.Fatalf("%s lost its data block: %v", name, w.Err())
+		}
+		reader, err := NewSSTReader(name, conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		rows, err := reader.ReadData()
+		if err != nil || len(rows) != 1 || string(rows[0].Key) != name {
+			t.Fatalf("%s: %v %v", name, rows, err)
+		}
+	}
+}
+
+func TestUnfinishedWriterPreservesPublishedSST(t *testing.T) {
+	conf, err := NewConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "0_1.sst"
+	w, err := NewSSTWriter(name, conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Append([]byte("k"), []byte("v"))
+	w.Finish()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := NewSSTWriter(name, conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := NewSSTReader(name, conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	rows, err := reader.ReadData()
+	if err != nil || len(rows) != 1 || string(rows[0].Value) != "v" {
+		t.Fatalf("%v %v", rows, err)
+	}
+}

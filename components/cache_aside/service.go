@@ -4,20 +4,52 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 )
 
 type Service struct {
-	opts  *Options
-	cache Cache
-	db    DB
+	opts   *Options
+	cache  Cache
+	db     DB
+	mu     sync.Mutex
+	active map[string]*keyState
+}
+
+// Keep a generation only while operations on this key overlap. Database reads
+// can run concurrently, but publishing a result must serialize with invalidation.
+type keyState struct {
+	refs       int
+	mu         sync.RWMutex
+	generation uint64
+	writers    int
+}
+
+func (s *Service) track(key string) (*keyState, func()) {
+	s.mu.Lock()
+	state := s.active[key]
+	if state == nil {
+		state = &keyState{}
+		s.active[key] = state
+	}
+	state.refs++
+	s.mu.Unlock()
+	return state, func() {
+		s.mu.Lock()
+		state.refs--
+		if state.refs == 0 {
+			delete(s.active, key)
+		}
+		s.mu.Unlock()
+	}
 }
 
 func NewService(cache Cache, db DB, opts ...Option) *Service {
 	s := Service{
-		cache: cache,
-		db:    db,
-		opts:  &Options{},
+		cache:  cache,
+		active: make(map[string]*keyState),
+		db:     db,
+		opts:   &Options{},
 	}
 
 	for _, opt := range opts {
@@ -44,6 +76,17 @@ func (s *Service) Put(ctx context.Context, obj Object) error {
 	if key == "" {
 		return errors.New("object key is empty")
 	}
+	state, release := s.track(key)
+	defer release()
+	state.mu.Lock()
+	state.writers++
+	state.mu.Unlock()
+	defer func() {
+		state.mu.Lock()
+		state.writers--
+		state.generation++
+		state.mu.Unlock()
+	}()
 	if err := s.cache.Disable(ctx, key, s.opts.disableExpireSeconds); err != nil {
 		return err
 	}
@@ -94,33 +137,34 @@ func (s *Service) Get(ctx context.Context, obj Object) (useCache bool, err error
 		return true, obj.Read(v)
 	}
 
+	state, release := s.track(key)
+	defer release()
+	state.mu.RLock()
+	generation := state.generation
+	state.mu.RUnlock()
 	if err = s.db.Get(ctx, obj); err != nil && !errors.Is(err, ErrorDBMiss) {
 		return false, err
 	}
 
+	var result error
 	if errors.Is(err, ErrorDBMiss) {
-		if ok, err := s.cache.PutWhenEnable(ctx, key, NullData, s.opts.CacheExpireSeconds()); err != nil {
-			s.opts.logger.Errorf("put null data into cache fail, key: %s, err: %v", key, err)
-		} else {
-			s.opts.logger.Infof("put null data into cache resp, key: %s, ok: %t", key, ok)
-		}
-
-		return false, ErrorDataNotExist
-	}
-
-	v, err = obj.Write()
-	if err != nil {
-		return false, err
-	}
-	// Escape the sentinel and every possible escaped form of it.
-	if strings.TrimRight(v, "\x00") == NullData {
-		v += "\x00"
-	}
-	if ok, err := s.cache.PutWhenEnable(ctx, key, v, s.opts.CacheExpireSeconds()); err != nil {
-		s.opts.logger.Errorf("put data into cache fail, key: %s, data: %v, err: %v", key, v, err)
+		v, result = NullData, ErrorDataNotExist
 	} else {
-		s.opts.logger.Infof("put data into cache resp, key: %s, v: %v, ok: %t", key, v, ok)
+		v, err = obj.Write()
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimRight(v, "\x00") == NullData {
+			v += "\x00"
+		}
 	}
 
-	return false, nil
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	if state.writers == 0 && state.generation == generation {
+		if _, err := s.cache.PutWhenEnable(ctx, key, v, s.opts.CacheExpireSeconds()); err != nil {
+			s.opts.logger.Errorf("cache fill failed, key: %s, err: %v", key, err)
+		}
+	}
+	return false, result
 }

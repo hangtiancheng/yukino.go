@@ -21,9 +21,10 @@ type Consumer struct {
 
 	client *redis.Client
 
-	topic      string
-	groupID    string
-	consumerID string
+	topic         string
+	groupID       string
+	consumerID    string
+	pendingCursor string
 
 	failureCnts   map[redis.MsgEntity]int
 	failureCounts map[string]int
@@ -179,11 +180,16 @@ func (c *Consumer) receive() ([]*redis.MsgEntity, error) {
 }
 
 func (c *Consumer) receivePending() ([]*redis.MsgEntity, error) {
-	pendingMsgs, err := c.client.XReadGroupPending(c.ctx, c.groupID, c.consumerID, c.topic)
+	pendingMsgs, err := c.client.XReadGroupPendingAfter(c.ctx, c.groupID, c.consumerID, c.topic, c.pendingCursor)
 	if err != nil && !errors.Is(err, redis.ErrNoMsg) {
 		return nil, err
 	}
 
+	// Advance even when a message cannot be acknowledged, then wrap at the end.
+	c.pendingCursor = ""
+	if len(pendingMsgs) > 0 {
+		c.pendingCursor = pendingMsgs[len(pendingMsgs)-1].MsgID
+	}
 	return pendingMsgs, nil
 }
 
@@ -191,6 +197,9 @@ const ackTimeout = 5 * time.Second
 
 func (c *Consumer) handlerMsgs(ctx context.Context, msgs []*redis.MsgEntity) {
 	for _, msg := range msgs {
+		if ctx.Err() != nil {
+			return
+		}
 		if msg == nil || msg.MsgID == "" {
 			log.ErrorContextf(ctx, "skip message with no message id")
 			continue
@@ -239,6 +248,9 @@ func (c *Consumer) ack(msgID string) error {
 
 func (c *Consumer) deliverDeadLetter(ctx context.Context) {
 	for msgID, failureCnt := range c.failureCounts {
+		if ctx.Err() != nil {
+			return
+		}
 		if failureCnt < c.opts.maxRetryLimit {
 			continue
 		}

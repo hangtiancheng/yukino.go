@@ -35,7 +35,7 @@ func NewClient(network, address, password string, opts ...ClientOption) *Client 
 		Addr:            c.opts.address,
 		Password:        c.opts.password,
 		PoolSize:        c.opts.maxActive,
-		MinIdleConns:    c.opts.maxIdle,
+		MaxIdleConns:    c.opts.maxIdle,
 		ConnMaxIdleTime: time.Duration(c.opts.idleTimeoutSeconds) * time.Second,
 	})
 	return &Client{

@@ -184,9 +184,27 @@ func (r *raft) removeNode(id uint64) {
 		return
 	}
 	delete(r.prs, id)
-
+	delete(r.votes, id)
 	if id == r.id {
 		r.becomeFollower(r.Term, None)
+		return
+	}
+	if r.state != StateLeader {
+		return
+	}
+	if r.maybeCommit() {
+		r.broadcastAppend()
+	}
+	// Only acknowledgements from remaining voters count toward the new quorum.
+	for _, pending := range r.readOnly.pendingReadIndex {
+		delete(pending.acks, id)
+	}
+	for i := len(r.readOnly.readIndexQueue) - 1; i >= 0; i-- {
+		ctx := r.readOnly.readIndexQueue[i]
+		if len(r.readOnly.pendingReadIndex[ctx].acks) >= r.quorum() {
+			r.completeReadIndex(ctx)
+			break
+		}
 	}
 }
 

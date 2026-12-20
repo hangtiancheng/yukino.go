@@ -198,6 +198,8 @@ func TestRedLockCleansNodesWithLostSetReplies(t *testing.T) {
 	}
 	if err = lock.Lock(context.Background()); err == nil {
 		t.Fatal("missing quorum error")
+	} else if IsRetryableErr(err) {
+		t.Fatalf("network failure reported as contention: %v", err)
 	}
 	if len(a.values)+len(b.values)+len(c.values) != 0 {
 		t.Fatal("uncertain SET left locks behind")
@@ -294,6 +296,49 @@ func TestContentionDoesNotCreateCleanupLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := waiter.Unlock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUncertainCleanupKeepsTokenForUnlock(t *testing.T) {
+	fc := newFakeClient()
+	client := &hookedClient{LockClient: fc}
+	client.set = func(ctx context.Context, key, token string, ttl int64) (int64, error) {
+		_, _ = fc.SetNEX(ctx, key, token, ttl)
+		return 0, errors.New("lost response")
+	}
+	client.eval = func(context.Context, string, int, []any) (any, error) { return "invalid", nil }
+	lock := NewRedisLock("key", client)
+	if err := lock.Lock(t.Context()); err == nil {
+		t.Fatal("expected lost response")
+	}
+	client.eval = nil
+	if err := lock.Unlock(t.Context()); err != nil || len(fc.values) != 0 {
+		t.Fatalf("retry cleanup: %v, %v", err, fc.values)
+	}
+}
+
+func TestRedLockCanReacquireAfterLostRenewal(t *testing.T) {
+	a, b, c := newFakeClient(), newFakeClient(), newFakeClient()
+	lock, err := NewRedLockWithClients("k", []LockClient{a, b, c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.Lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	delete(a.values, lock.key)
+	delete(b.values, lock.key)
+	if err = lock.DelayExpire(t.Context(), 3600); !errors.Is(err, ErrLockLost) {
+		t.Fatal(err)
+	}
+	if len(c.values) != 0 {
+		t.Error("minority renewal left a lease")
+	}
+	if err = lock.Lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.Unlock(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }

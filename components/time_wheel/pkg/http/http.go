@@ -59,11 +59,11 @@ func (c *Client) JSONDo(ctx context.Context, method, url string, header map[stri
 	}
 	defer response.Body.Close()
 
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("invalid status: %d", response.StatusCode)
 	}
 
-	if resp == nil {
+	if resp == nil || response.StatusCode == http.StatusNoContent {
 		return nil
 	}
 

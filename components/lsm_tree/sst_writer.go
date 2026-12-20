@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"runtime"
 
 	"github.com/hangtiancheng/yukino.go/components/lsm_tree/util"
 )
@@ -20,6 +21,8 @@ type Index struct {
 type SSTWriter struct {
 	conf          *Config
 	dest          *os.File
+	target        string
+	blockKeys     [][]byte
 	dataBuf       *bytes.Buffer
 	filterBuf     *bytes.Buffer
 	indexBuf      *bytes.Buffer
@@ -39,10 +42,11 @@ type SSTWriter struct {
 }
 
 func NewSSTWriter(file string, conf *Config) (*SSTWriter, error) {
-	if conf == nil || conf.SSTFooterSize < 40 {
+	if conf == nil || conf.Filter == nil || conf.SSTFooterSize < 40 {
 		return nil, errors.New("sst writer requires a valid config with a footer size of at least 40 bytes")
 	}
-	dest, err := os.OpenFile(path.Join(conf.Dir, file), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	target := path.Join(conf.Dir, file)
+	dest, err := os.CreateTemp(path.Dir(target), ".sst-*.tmp")
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +54,7 @@ func NewSSTWriter(file string, conf *Config) (*SSTWriter, error) {
 	return &SSTWriter{
 		conf:          conf,
 		dest:          dest,
+		target:        target,
 		dataBuf:       bytes.NewBuffer([]byte{}),
 		filterBuf:     bytes.NewBuffer([]byte{}),
 		indexBuf:      bytes.NewBuffer([]byte{}),
@@ -97,6 +102,23 @@ func (s *SSTWriter) Finish() (size uint64, blockToFilter map[uint64][]byte, inde
 		return 0, s.blockToFilter, s.index
 	}
 
+	// Only complete files may be discovered during WAL recovery.
+	if s.finishErr = os.Rename(s.dest.Name(), s.target); s.finishErr != nil {
+		return 0, s.blockToFilter, s.index
+	}
+	// Persist the new directory entry before compaction removes the WAL or
+	// input SSTs. Windows does not support syncing a directory handle.
+	if runtime.GOOS != "windows" {
+		dir, err := os.Open(path.Dir(s.target))
+		if err != nil {
+			s.finishErr = err
+		} else {
+			s.finishErr = errors.Join(dir.Sync(), dir.Close())
+		}
+		if s.finishErr != nil {
+			return 0, s.blockToFilter, s.index
+		}
+	}
 	blockToFilter = s.blockToFilter
 	index = s.index
 	return
@@ -126,8 +148,8 @@ func (s *SSTWriter) Append(key, value []byte) {
 	}
 
 	s.dataBlock.Append(key, value)
-	s.conf.Filter.Add(key)
 	s.prevKey = bytes.Clone(key)
+	s.blockKeys = append(s.blockKeys, s.prevKey)
 
 	if s.dataBlock.Size() >= s.conf.SSTDataBlockSize {
 		s.refreshBlock()
@@ -172,16 +194,26 @@ func (s *SSTWriter) insertIndex(key []byte) {
 }
 
 func (s *SSTWriter) refreshBlock() {
-	if s.conf.Filter.KeyLen() == 0 {
+	if s.dataBlock.entriesCnt == 0 {
 		return
 	}
 
 	s.prevBlockOffset = uint64(s.dataBuf.Len())
-	filterBitmap := s.conf.Filter.Hash()
+	// A filter can be shared by several writers. Build one whole block at a time.
+	s.conf.filterMu.Lock()
+	f := s.conf.Filter
+	f.Reset()
+	for _, key := range s.blockKeys {
+		f.Add(key)
+	}
+	filterBitmap := bytes.Clone(f.Hash())
+	f.Reset()
+	s.conf.filterMu.Unlock()
+	clear(s.blockKeys)
+	s.blockKeys = s.blockKeys[:0]
 	s.blockToFilter[s.prevBlockOffset] = filterBitmap
 	n := binary.PutUvarint(s.assistScratch[0:], s.prevBlockOffset)
 	s.filterBlock.Append(s.assistScratch[:n], filterBitmap)
-	s.conf.Filter.Reset()
 
 	s.prevBlockSize, _ = s.dataBlock.FlushTo(s.dataBuf)
 }

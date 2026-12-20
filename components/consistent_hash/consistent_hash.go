@@ -190,21 +190,54 @@ func (c *ConsistentHash) RemoveNode(ctx context.Context, nodeID string) error {
 
 	// Compute each arc against the original ring. Removing a virtual node
 	// during planning would expand the next arc to include its keys again.
+	// The first replica at a score owns its keys. Preserve collision order
+	// so rollback restores the same owner, even after a lost Redis reply.
+	original := make(map[int32][]string, len(virtualScores))
+	for _, score := range virtualScores {
+		if _, seen := original[score]; seen {
+			continue
+		}
+		ids, err := c.hashRing.Node(ctx, score)
+		if err != nil {
+			return err
+		}
+		original[score] = ids
+	}
+
 	tasks, err := c.migrateOut(ctx, nodeID, virtualScores)
 	if err != nil {
 		return err
 	}
-	if err = c.batchExecuteMigrator(ctx, tasks); err != nil {
-		return err
-	}
-
-	// Keep the registration until every idempotent removal has succeeded.
+	// Stage the ring change under the lock before invoking external migrators.
+	// A failed metadata operation can then be retried without moving data twice.
 	for i, score := range virtualScores {
 		if err = c.hashRing.Rem(ctx, score, c.getRawNodeKey(nodeID, i)); err != nil {
-			return err
+			break
 		}
 	}
-	return c.hashRing.DeleteNodeToReplica(ctx, nodeID)
+	if err == nil {
+		err = c.hashRing.DeleteNodeToReplica(ctx, nodeID)
+	}
+	if err == nil {
+		err = c.batchExecuteMigrator(ctx, tasks)
+	}
+	if err == nil {
+		return nil
+	}
+
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	err = errors.Join(err, c.hashRing.AddNodeToReplica(cleanup, nodeID, replicas))
+	for score, ids := range original {
+		// Add is idempotent. Reinsert any colliding successors in their original order.
+		for i, id := range ids {
+			if i > 0 {
+				err = errors.Join(err, c.hashRing.Rem(cleanup, score, id))
+			}
+			err = errors.Join(err, c.hashRing.Add(cleanup, score, id))
+		}
+	}
+	return err
 }
 
 func (c *ConsistentHash) runMigration(ctx context.Context, plan migrationPlan) (err error) {
@@ -270,7 +303,9 @@ func (c *ConsistentHash) transferDataKeys(ctx context.Context, plan migrationPla
 		return fmt.Errorf("remove migrated key index from %q: %w", plan.from, err)
 	}
 	if err := c.hashRing.AddNodeToDataKeys(ctx, plan.to, plan.dataSet); err != nil {
-		rollbackErr := c.hashRing.AddNodeToDataKeys(ctx, plan.from, plan.dataSet)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		rollbackErr := c.hashRing.AddNodeToDataKeys(cleanup, plan.from, plan.dataSet)
 		return errors.Join(fmt.Errorf("add migrated key index to %q: %w", plan.to, err), rollbackErr)
 	}
 	return nil

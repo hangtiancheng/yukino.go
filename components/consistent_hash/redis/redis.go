@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	go_redis "github.com/redis/go-redis/v9"
@@ -38,7 +39,7 @@ func NewClient(network, address, password string, opts ...ClientOption) *Client 
 		Addr:            c.opts.address,
 		Password:        c.opts.password,
 		PoolSize:        c.opts.maxActive,
-		MinIdleConns:    c.opts.maxIdle,
+		MaxIdleConns:    c.opts.maxIdle,
 		ConnMaxIdleTime: time.Duration(c.opts.idleTimeoutSeconds) * time.Second,
 	})
 	return &Client{
@@ -56,12 +57,7 @@ type ScoreEntity struct {
 }
 
 func (c *Client) ZRangeByScore(ctx context.Context, table string, score1, score2 int64) ([]*ScoreEntity, error) {
-	members, err := c.client.ZRangeArgsWithScores(ctx, go_redis.ZRangeArgs{
-		Key:     table,
-		Start:   score1,
-		Stop:    score2,
-		ByScore: true,
-	}).Result()
+	members, err := c.client.ZRangeByScoreWithScores(ctx, table, &go_redis.ZRangeBy{Min: strconv.FormatInt(score1, 10), Max: strconv.FormatInt(score2, 10)}).Result()
 	if err != nil {
 		return nil, err
 	}
@@ -78,14 +74,7 @@ func (c *Client) ZRangeByScore(ctx context.Context, table string, score1, score2
 }
 
 func (c *Client) Ceiling(ctx context.Context, table string, score int64) (*ScoreEntity, error) {
-	members, err := c.client.ZRangeArgsWithScores(ctx, go_redis.ZRangeArgs{
-		Key:     table,
-		Start:   score,
-		Stop:    "+inf",
-		ByScore: true,
-		Offset:  0,
-		Count:   1,
-	}).Result()
+	members, err := c.client.ZRangeByScoreWithScores(ctx, table, &go_redis.ZRangeBy{Min: strconv.FormatInt(score, 10), Max: "+inf", Count: 1}).Result()
 	if err != nil {
 		return nil, err
 	}
@@ -101,15 +90,7 @@ func (c *Client) Ceiling(ctx context.Context, table string, score int64) (*Score
 }
 
 func (c *Client) Floor(ctx context.Context, table string, score int64) (*ScoreEntity, error) {
-	members, err := c.client.ZRangeArgsWithScores(ctx, go_redis.ZRangeArgs{
-		Key:     table,
-		Start:   score,
-		Stop:    "-inf",
-		ByScore: true,
-		Rev:     true,
-		Offset:  0,
-		Count:   1,
-	}).Result()
+	members, err := c.client.ZRevRangeByScoreWithScores(ctx, table, &go_redis.ZRangeBy{Min: "-inf", Max: strconv.FormatInt(score, 10), Count: 1}).Result()
 	if err != nil {
 		return nil, err
 	}
@@ -125,21 +106,11 @@ func (c *Client) Floor(ctx context.Context, table string, score int64) (*ScoreEn
 }
 
 func (c *Client) FirstOrLast(ctx context.Context, table string, first bool) (*ScoreEntity, error) {
-	args := go_redis.ZRangeArgs{
-		Key:     table,
-		Start:   "-inf",
-		Stop:    "+inf",
-		ByScore: true,
-		Offset:  0,
-		Count:   1,
-	}
+	var index int64
 	if !first {
-		args.Start = "+inf"
-		args.Stop = "-inf"
-		args.Rev = true
+		index = -1
 	}
-
-	members, err := c.client.ZRangeArgsWithScores(ctx, args).Result()
+	members, err := c.client.ZRangeWithScores(ctx, table, index, index).Result()
 	if err != nil {
 		return nil, err
 	}
