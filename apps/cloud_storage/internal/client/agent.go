@@ -216,6 +216,10 @@ func (a *Agent) collect() ([]candidate, error) {
 		{a.cfg.LowDir, "low"},
 		{a.cfg.DeepDir, "deep"},
 	}
+	state, err := os.Stat(a.cfg.StateFile)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	var out []candidate
 	for _, d := range dirs {
 		files, err := scanFiles(d.path)
@@ -226,6 +230,9 @@ func (a *Agent) collect() ([]candidate, error) {
 			st, err := os.Stat(p)
 			if err != nil {
 				a.log.Warnf("skip %s: %v", p, err)
+				continue
+			}
+			if state != nil && os.SameFile(st, state) {
 				continue
 			}
 			out = append(out, candidate{

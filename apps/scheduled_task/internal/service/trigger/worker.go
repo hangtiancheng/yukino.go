@@ -3,6 +3,7 @@ package trigger
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,7 +14,7 @@ import (
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/common/utils"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/internal/log"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/internal/service/executor"
-	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/concurrency"
+
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/pool"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/redis"
 )
@@ -63,62 +64,46 @@ func (w *Worker) Work(ctx context.Context, minuteBucketKey string, ack func()) e
 	if gap <= 0 {
 		return fmt.Errorf("zrange gap must be positive")
 	}
-	ticker := time.NewTicker(gap)
-	defer ticker.Stop()
-
 	endTime := startTime.Add(time.Minute)
-	workCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	notifier := concurrency.NewSafeChan(int(time.Minute/gap) + 2)
-	defer notifier.Close()
-
+	workCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	var wg sync.WaitGroup
-	submitBatch := func(start time.Time) {
+	// Anchor windows to the bucket clock. Overdue windows are immediately ready.
+	for start := startTime; start.Before(endTime); start = start.Add(gap) {
+		if err := waitUntil(workCtx, start); err != nil {
+			break
+		}
 		wg.Go(func() {
+			defer reportPanic("trigger batch", cancel)
 			if err := w.handleBatch(workCtx, minuteBucketKey, start, minTime(start.Add(gap), endTime)); err != nil {
-				notifier.Put(err)
+				cancel(err)
 			}
 		})
 	}
-	submitBatch(startTime)
-
-loop:
-	for {
-		select {
-		case <-ctx.Done():
-			cancel()
-			wg.Wait()
-			return ctx.Err()
-		case e := <-notifier.GetChan():
-			if batchErr, ok := e.(error); ok {
-				cancel()
-				wg.Wait()
-				return batchErr
-			}
-		case <-ticker.C:
-		}
-
-		if startTime = startTime.Add(gap); !startTime.Before(endTime) {
-			break loop
-		}
-
-		submitBatch(startTime)
-	}
-
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(workCtx); err != nil {
 		return err
 	}
-	select {
-	case e := <-notifier.GetChan():
-		err, _ = e.(error)
-		return err
-	default:
-	}
-
 	ack()
 	log.InfoContextf(ctx, "ack success, key: %s", minuteBucketKey)
 	return nil
+}
+
+// Recover at each goroutine boundary before its wait group can signal success.
+func reportPanic(operation string, report func(error)) {
+	if fault := recover(); fault != nil {
+		report(fmt.Errorf("%s panicked: %v", operation, fault))
+	}
+}
+
+func waitUntil(ctx context.Context, at time.Time) error {
+	if delay := time.Until(at); delay > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	}
+	return ctx.Err()
 }
 
 func minTime(left, right time.Time) time.Time {
@@ -143,13 +128,22 @@ func (w *Worker) handleBatch(ctx context.Context, key string, start, end time.Ti
 	var jobs sync.WaitGroup
 	var once sync.Once
 	var firstErr error
+	report := func(err error) {
+		once.Do(func() { firstErr = err })
+		log.ErrorContextf(ctx, "executor work failed, err: %v", err)
+	}
+	sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].RunTimer.Before(tasks[j].RunTimer) })
 	for _, task := range tasks {
+		if err := waitUntil(ctx, task.RunTimer); err != nil {
+			jobs.Wait()
+			return err
+		}
 		jobs.Add(1)
 		if err := w.pool.Submit(func() {
 			defer jobs.Done()
+			defer reportPanic("executor", report)
 			if err := w.executor.Work(ctx, utils.UnionTimerIDUnix(task.TimerID, task.RunTimer.UnixMilli())); err != nil {
-				once.Do(func() { firstErr = err })
-				log.ErrorContextf(ctx, "executor work failed, err: %v", err)
+				report(err)
 			}
 		}); err != nil {
 			jobs.Done()

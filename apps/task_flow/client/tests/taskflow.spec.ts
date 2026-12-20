@@ -139,3 +139,72 @@ test("task editor persists changes and a repeated manual key creates one run", a
     await page.request.delete(`/api/v1/scheduled-tasks/${task.id}`);
   }
 });
+
+test("a retry of the latest sample keeps its original record", async ({
+  request,
+}) => {
+  const tasks = await request.get("/api/v1/condition-tasks");
+  const task = (await tasks.json()).data.find(
+    (row: { table_name: string }) => row.table_name === "risk_records",
+  );
+  const key = `sample-${Date.now()}`;
+  const sample = async () => {
+    const created = await request.post("/api/v1/risk-records", {
+      data: { title: key, content: "Sample record" },
+    });
+    expect(created.ok()).toBeTruthy();
+    const response = await request.post(
+      `/api/v1/condition-tasks/${task.id}/test`,
+      {
+        headers: { "Idempotency-Key": key },
+        data: { record_id: 0 },
+      },
+    );
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).data;
+  };
+  const first = await sample();
+  const retry = await sample();
+  expect(retry.record_id).toBe(first.record_id);
+  expect(retry.execution_id).toBe(first.execution_id);
+});
+
+test("late execution responses cannot replace a newer filter", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/executions?*", async (route) => {
+    const status = new URL(route.request().url()).searchParams.get("status");
+    if (!status) await gate;
+    const item = {
+      id: 1,
+      task_name: status || "Old result",
+      task_type: "scheduled",
+      status: status || "pending",
+      fire_at: new Date().toISOString(),
+      tokens_prompt: 0,
+      tokens_output: 0,
+    };
+    await route.fulfill({
+      json: { data: { items: [item], total: 1, page: 1, page_size: 15 } },
+    });
+  });
+  const initial = page.waitForRequest("**/api/v1/executions?*");
+  await page.goto("/executions");
+  const url = (await initial).url();
+  await page.locator("select").nth(1).selectOption("failed");
+  await expect(page.locator("tbody")).toContainText("failed");
+  const finished = page.waitForResponse(url);
+  release();
+  await (await finished).finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(page.locator("tbody")).not.toContainText("Old result");
+});

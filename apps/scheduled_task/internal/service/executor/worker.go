@@ -3,10 +3,12 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	net_http "net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/common/consts"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/common/model/vo"
@@ -16,6 +18,7 @@ import (
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/bloom"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/promethus"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/xhttp"
+	"gorm.io/gorm"
 )
 
 type Worker struct {
@@ -65,6 +68,10 @@ func (w *Worker) Work(ctx context.Context, timerIDUnixKey string) error {
 
 func (w *Worker) executeAndPostProcess(ctx context.Context, timerID uint, unix int64) error {
 	timer, err := w.timerService.GetTimer(ctx, timerID)
+	// A queued occurrence may outlive its timer definition.
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("get timer failed, id: %d, err: %w", timerID, err)
 	}
@@ -74,6 +81,13 @@ func (w *Worker) executeAndPostProcess(ctx context.Context, timerID uint, unix i
 		return nil
 	}
 
+	claimed, err := w.taskDAO.Claim(ctx, timerID, time.UnixMilli(unix))
+	if err != nil {
+		return fmt.Errorf("claim task %d at %d: %w", timerID, unix, err)
+	}
+	if !claimed {
+		return nil
+	}
 	execTime := time.Now()
 	resp, err := w.execute(ctx, timer)
 	return w.postProcess(ctx, resp, err, timer.App, timerID, unix, execTime)
@@ -107,6 +121,21 @@ func (w *Worker) postProcess(ctx context.Context, resp map[string]any, execErr e
 	if w == nil || ctx == nil || w.bloomFilter == nil || w.taskDAO == nil {
 		return fmt.Errorf("executor post-process dependencies and context are required")
 	}
+	// A cancelled batch must still record the outcome of an issued callback.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	status := consts.Succeed
+	if execErr != nil {
+		status = consts.Failed
+	}
+	body, _ := json.Marshal(resp)
+	// task.output is VARCHAR(256). Keep a valid JSON result even for large replies.
+	if utf8.RuneCount(body) > 256 {
+		body = []byte(`{"truncated":true}`)
+	}
+	if err := w.taskDAO.Finish(ctx, timerID, time.UnixMilli(unix), status, string(body), time.Since(execTime)); err != nil {
+		return err
+	}
 	if w.reporter != nil {
 		go w.reportMonitorData(app, unix, execTime)
 	}
@@ -114,21 +143,7 @@ func (w *Worker) postProcess(ctx context.Context, resp map[string]any, execErr e
 		log.ErrorContextf(ctx, "set bloom filter failed, key: %s, err: %v", utils.GetTaskBloomFilterKey(utils.GetDayStr(time.UnixMilli(unix))), err)
 	}
 
-	task, err := w.taskDAO.GetTask(ctx, task_dao.WithTimerID(timerID), task_dao.WithRunTimer(time.UnixMilli(unix)))
-	if err != nil {
-		return fmt.Errorf("get task failed, timerID: %d, runTimer: %v, err: %w", timerID, time.UnixMilli(unix), err)
-	}
-
-	respBody, _ := json.Marshal(resp)
-	task.Output = string(respBody)
-
-	if execErr != nil {
-		task.Status = consts.Failed.ToInt()
-	} else {
-		task.Status = consts.Succeed.ToInt()
-	}
-
-	return w.taskDAO.UpdateTask(ctx, task)
+	return nil
 }
 
 func (w *Worker) reportMonitorData(app string, expectExecTimeUnix int64, actualExecTime time.Time) {

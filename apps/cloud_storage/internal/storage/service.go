@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,6 +167,9 @@ type fileView struct {
 	Time string
 }
 
+// Metadata keys use the decoded request path. Escape only at the HTTP boundary.
+func (info *StorageInfo) downloadURL() string { return (&url.URL{Path: info.URL}).EscapedPath() }
+
 func newFileView(info *StorageInfo) fileView {
 	tier := "low"
 	if info.Deep {
@@ -173,7 +177,7 @@ func newFileView(info *StorageInfo) fileView {
 	}
 	return fileView{
 		Name: info.Name,
-		URL:  info.URL,
+		URL:  info.downloadURL(),
 		Type: tier,
 		Size: formatSize(info.Size),
 		Time: time.Unix(info.ModTime, 0).Format("2006-01-02 15:04:05"),
@@ -269,7 +273,7 @@ func (s *Service) handleUpload(ctx *yukino.Context, next func()) {
 		return
 	}
 	s.log.Infof("upload stored %s (%d bytes, %s storage)", info.StoragePath, info.Size, storageType)
-	ctx.JSON(yukino.H{"message": "success", "data": yukino.H{"url": info.URL, "size": info.Size}})
+	ctx.JSON(yukino.H{"message": "success", "data": yukino.H{"url": info.downloadURL(), "size": info.Size}})
 }
 
 // decodeFileName base64-decodes and sanitises the FileName request header.

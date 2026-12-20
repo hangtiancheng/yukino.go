@@ -51,3 +51,30 @@ func TestStopOnApplyFailure(t *testing.T) {
 		rf.Kill()
 	}
 }
+
+func TestRejectSnapshotFromDifferentLogPosition(t *testing.T) {
+	ps, err := raft.NewPersister(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := new(KVServer).makeSnapShot(17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ps.Save(nil, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan raft.ApplyMsg, 1)
+	rf, err := raft.NewRaft([]*raft.Peer{nil}, 0, ps, ch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rf.Kill()
+	kv, err := NewKVServer(0, -1, rf, ps, ch, nil)
+	if kv != nil {
+		kv.Stop()
+	}
+	if err == nil {
+		t.Fatal("accepted a snapshot ahead of the Raft log")
+	}
+}

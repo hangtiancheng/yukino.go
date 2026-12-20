@@ -265,6 +265,10 @@ func (s *Service) handleUpdateScheduled(ctx *yukino.Context, _ func()) {
 		return
 	}
 
+	if (payload.Name != "" && strings.TrimSpace(payload.Name) == "") || (payload.Prompt != "" && strings.TrimSpace(payload.Prompt) == "") {
+		fail(ctx, http.StatusBadRequest, "name and prompt cannot be blank")
+		return
+	}
 	if payload.Name != "" {
 		existing.Name = strings.TrimSpace(payload.Name)
 	}
@@ -305,6 +309,10 @@ func (s *Service) handleUpdateScheduled(ctx *yukino.Context, _ func()) {
 	}
 
 	if err := s.defs.UpdateScheduledTask(ctx.Request.Context(), existing); err != nil {
+		if dao.IsDuplicateEntry(err) {
+			fail(ctx, http.StatusConflict, "task name already exists")
+			return
+		}
 		fail(ctx, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -476,6 +484,10 @@ func (s *Service) handleUpdateCondition(ctx *yukino.Context, _ func()) {
 		s.notFoundOr500(ctx, err)
 		return
 	}
+	if (payload.Name != "" && strings.TrimSpace(payload.Name) == "") || (payload.Prompt != "" && strings.TrimSpace(payload.Prompt) == "") {
+		fail(ctx, http.StatusBadRequest, "name and prompt cannot be blank")
+		return
+	}
 	if payload.Name != "" {
 		existing.Name = strings.TrimSpace(payload.Name)
 	}
@@ -504,6 +516,10 @@ func (s *Service) handleUpdateCondition(ctx *yukino.Context, _ func()) {
 		return
 	}
 	if err := s.defs.UpdateConditionTask(ctx.Request.Context(), existing); err != nil {
+		if dao.IsDuplicateEntry(err) {
+			fail(ctx, http.StatusConflict, "task name already exists")
+			return
+		}
 		fail(ctx, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -573,7 +589,9 @@ func (s *Service) handleTestCondition(ctx *yukino.Context, _ func()) {
 			return
 		}
 		sum := sha256.Sum256([]byte(key))
-		fireKey = fmt.Sprintf("condtest:%d:%d:%x", task.ID, record.ID, sum)
+		// Zero identifies the "latest" selector. Resolving it again on a retry
+		// must not create a second execution when a new record has arrived.
+		fireKey = fmt.Sprintf("condtest:%d:%d:%x", task.ID, payload.RecordID, sum)
 	}
 	recordJSON, _ := json.Marshal(record)
 	triggerInfo, _ := json.Marshal(map[string]any{
@@ -596,13 +614,17 @@ func (s *Service) handleTestCondition(ctx *yukino.Context, _ func()) {
 		PromptSnapshot: task.Prompt,
 		ModelSnapshot:  task.Model,
 	}
-	_, execID, err := s.dao.InsertPending(reqCtx, exec)
-	if err != nil {
+	if _, _, err := s.dao.InsertPending(reqCtx, exec); err != nil {
 		fail(ctx, http.StatusInternalServerError, err.Error())
 		return
 	}
-	exec.ID = execID
-
+	var sample struct {
+		RecordID uint `json:"record_id"`
+	}
+	if err := json.Unmarshal([]byte(exec.TriggerInfo), &sample); err != nil || sample.RecordID == 0 {
+		fail(ctx, http.StatusInternalServerError, "invalid stored sample")
+		return
+	}
 	dispatched, err := s.dispatcher.Dispatch(reqCtx, exec)
 	if err != nil {
 		fail(ctx, http.StatusInternalServerError, "dispatch failed: "+err.Error())
@@ -610,7 +632,7 @@ func (s *Service) handleTestCondition(ctx *yukino.Context, _ func()) {
 	}
 	ok(ctx, yukino.H{
 		"execution_id": exec.ID,
-		"record_id":    record.ID,
+		"record_id":    sample.RecordID,
 		"fire_key":     fireKey,
 		"dispatched":   dispatched,
 	})
@@ -621,18 +643,20 @@ func (s *Service) handleListExecutions(ctx *yukino.Context, _ func()) {
 	page, _ := strconv.Atoi(ctx.Query("page"))
 	pageSize, _ := strconv.Atoi(ctx.Query("page_size"))
 
-	rows, total, err := s.dao.ListExecutions(ctx.Request.Context(), dao.ExecutionFilter{
+	filter := dao.ExecutionFilter{
 		TaskType: ctx.Query("task_type"),
 		TaskID:   uint(taskID),
 		Status:   ctx.Query("status"),
 		Page:     page,
 		PageSize: pageSize,
-	})
+	}
+	filter.NormalizePage()
+	rows, total, err := s.dao.ListExecutions(ctx.Request.Context(), filter)
 	if err != nil {
 		fail(ctx, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ok(ctx, yukino.H{"items": rows, "total": total, "page": page, "page_size": pageSize})
+	ok(ctx, yukino.H{"items": rows, "total": total, "page": filter.Page, "page_size": filter.PageSize})
 }
 
 func (s *Service) handleGetExecution(ctx *yukino.Context, _ func()) {

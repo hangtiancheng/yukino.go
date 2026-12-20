@@ -87,3 +87,19 @@ func TestScanAndIdentify(t *testing.T) {
 		t.Fatal("missed subsecond change")
 	}
 }
+
+func TestCollectExcludesOwnStateFile(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &Config{ServerURL: "http://localhost", LowDir: dir, DeepDir: filepath.Join(dir, "deep"), StateFile: filepath.Join(dir, "state.dat")}
+	a, err := NewAgent(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.state.Set("data", "id"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.collect()
+	if err != nil || len(got) != 0 {
+		t.Fatalf("collected %+v: %v", got, err)
+	}
+}

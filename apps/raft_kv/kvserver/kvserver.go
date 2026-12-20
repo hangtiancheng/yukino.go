@@ -159,8 +159,12 @@ func NewKVServer(me, maxRaftState int, rf *raft.Raft, persister *raft.Persister,
 		done:          make(chan struct{}),
 		logger:        logger.With("component", "kvserver"),
 	}
-	if snapshot := persister.ReadSnapshot(); len(snapshot) > 0 {
-		if err := kv.installSnapshotData(snapshot); err != nil {
+	snapshotIndex := 0
+	if rf != nil {
+		snapshotIndex = rf.Progress().SnapshotIndex
+	}
+	if snapshot := persister.ReadSnapshot(); len(snapshot) > 0 || snapshotIndex > 0 {
+		if err := kv.installSnapshotData(snapshot, snapshotIndex); err != nil {
 			return nil, fmt.Errorf("restore KV snapshot: %w", err)
 		}
 	}
@@ -364,21 +368,21 @@ func (kv *KVServer) getSnapshotFromRaft(msg raft.ApplyMsg) error {
 	if !kv.rf.CondInstallSnapshot(msg.SnapshotTerm, msg.SnapshotIndex, msg.Snapshot) {
 		return nil
 	}
-	if err := kv.installSnapshotData(msg.Snapshot); err != nil {
+	if err := kv.installSnapshotData(msg.Snapshot, msg.SnapshotIndex); err != nil {
 		return err
 	}
-	kv.mu.Lock()
-	kv.lastSnapShotRaftLogIndex = max(kv.lastSnapShotRaftLogIndex, msg.SnapshotIndex)
-	kv.mu.Unlock()
 	return nil
 }
 
 // installSnapshotData replaces the state machine with the snapshot
 // content.
-func (kv *KVServer) installSnapshotData(snapshot []byte) error {
+func (kv *KVServer) installSnapshotData(snapshot []byte, expectedIndex int) error {
 	var payload snapshotPayload
 	if err := gob.NewDecoder(bytes.NewReader(snapshot)).Decode(&payload); err != nil {
 		return fmt.Errorf("kvserver: decode snapshot: %w", err)
+	}
+	if payload.LastSnapshotIndex != expectedIndex {
+		return fmt.Errorf("kvserver: snapshot index %d does not match Raft index %d", payload.LastSnapshotIndex, expectedIndex)
 	}
 	if payload.DB == nil {
 		payload.DB = make(map[string]string)

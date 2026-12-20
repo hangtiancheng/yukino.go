@@ -138,3 +138,23 @@ func TestClientDropsWhenUnreachable(t *testing.T) {
 		t.Fatal("expected undeliverable records to be counted as dropped")
 	}
 }
+
+func TestBackupResumesAfterPartialAcknowledgement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup.log")
+	server := NewServer(ServerOptions{Path: path, MaxBatch: 1})
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(lis)
+	defer server.Stop()
+	c := NewClient(ClientOptions{Addr: lis.Addr().String()})
+	c.sendBatch([]string{"one", "two", "three", "four"})
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "one\ntwo\nthree\nfour\n" || c.Sent() != 4 || c.Dropped() != 0 {
+		t.Fatalf("backup=%q, sent=%d, dropped=%d, err=%v", b, c.Sent(), c.Dropped(), err)
+	}
+}

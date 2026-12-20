@@ -66,6 +66,8 @@ The durable execution key is unique in MySQL:
 | Manual run           | `manual:{taskId}:{SHA256(Idempotency-Key)}`              |
 | Explicit sample test | `condtest:{taskId}:{recordId}:{SHA256(Idempotency-Key)}` |
 
+Sample tests that request the latest record use `0` for `recordId` in the key. Retries return the record selected by the first execution, even after another insertion.
+
 The browser supplies an Idempotency-Key for manual actions. API clients should reuse the same key when retrying an action. Requests without one create a new explicit run. Each committed source insertion is a distinct event; identical records inserted twice are two events.
 
 SQL triggers write a change record in the business transaction. A rollback removes the change record. Concurrent relays use `FOR UPDATE SKIP LOCKED` to create one pending execution and an outbox entry together. The outbox is marked published after Redis accepts the message. A publication crash may redeliver the message.

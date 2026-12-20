@@ -2,6 +2,7 @@ package logbackup
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -143,28 +144,35 @@ func (c *Client) collect(first string) []string {
 // up and counting the batch as dropped.
 func (c *Client) sendBatch(batch []string) {
 	const maxAttempts = 3
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
+	for attempt := 1; len(batch) > 0; {
 		ctx, cancel := context.WithTimeout(context.Background(), c.opts.Timeout)
-		err := c.invoke(ctx, batch)
+		stored, err := c.invoke(ctx, batch)
 		cancel()
 		if err == nil {
-			c.sent.Add(uint64(len(batch)))
-			return
+			// A smaller server batch limit acknowledges only a prefix.
+			c.sent.Add(uint64(stored))
+			batch = batch[stored:]
+			attempt = 1
+			continue
 		}
 		if c.opts.Logf != nil {
 			c.opts.Logf("logbackup: send attempt %d/%d failed: %v", attempt, maxAttempts, err)
+		}
+		if attempt == maxAttempts {
+			break
 		}
 		select {
 		case <-c.stop:
 			c.dropped.Add(uint64(len(batch)))
 			return
 		case <-time.After(c.opts.RetryBackoff * time.Duration(attempt)):
+			attempt++
 		}
 	}
 	c.dropped.Add(uint64(len(batch)))
 }
 
-func (c *Client) invoke(ctx context.Context, batch []string) error {
+func (c *Client) invoke(ctx context.Context, batch []string) (int, error) {
 	conn := c.conn.Load()
 	if conn == nil {
 		dialed, err := rpc.Dial(c.opts.Addr,
@@ -172,14 +180,20 @@ func (c *Client) invoke(ctx context.Context, batch []string) error {
 			rpc.WithDialCodec(rpc.CodecJSON),
 		)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		c.conn.Store(dialed)
 		conn = dialed
 	}
 	var reply AppendReply
 	req := &AppendRequest{Source: c.opts.Source, Records: batch}
-	return conn.Invoke(ctx, ServiceName, AppendMethod, req, &reply)
+	if err := conn.Invoke(ctx, ServiceName, AppendMethod, req, &reply); err != nil {
+		return 0, err
+	}
+	if reply.Stored <= 0 || reply.Stored > len(batch) {
+		return 0, fmt.Errorf("logbackup: invalid stored count %d for %d records", reply.Stored, len(batch))
+	}
+	return reply.Stored, nil
 }
 
 // drainRemaining flushes whatever is left in the queue when the client stops.

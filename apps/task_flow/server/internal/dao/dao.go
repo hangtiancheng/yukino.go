@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -36,7 +37,8 @@ func (d *DAO) InsertPending(ctx context.Context, exec *po.Execution) (created bo
 	if err := d.db.WithContext(ctx).Where("fire_key = ?", exec.FireKey).First(&existing).Error; err != nil {
 		return false, 0, err
 	}
-	exec.ID = existing.ID
+	// Concurrent callers must use the winning execution's original payload.
+	*exec = existing
 	return result.RowsAffected == 1, existing.ID, nil
 }
 
@@ -86,14 +88,17 @@ type ExecutionFilter struct {
 	PageSize int
 }
 
-func (d *DAO) ListExecutions(ctx context.Context, f ExecutionFilter) ([]*po.Execution, int64, error) {
+func (f *ExecutionFilter) NormalizePage() {
 	if f.Page <= 0 {
 		f.Page = 1
 	}
 	if f.PageSize <= 0 || f.PageSize > 200 {
 		f.PageSize = 20
 	}
+}
 
+func (d *DAO) ListExecutions(ctx context.Context, f ExecutionFilter) ([]*po.Execution, int64, error) {
+	f.NormalizePage()
 	q := d.db.WithContext(ctx).Model(&po.Execution{})
 	if f.TaskType != "" {
 		q = q.Where("task_type = ?", f.TaskType)
@@ -108,6 +113,10 @@ func (d *DAO) ListExecutions(ctx context.Context, f ExecutionFilter) ([]*po.Exec
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
+	}
+	// A wrapped offset can be negative, which GORM treats as no offset.
+	if f.Page-1 > math.MaxInt/f.PageSize {
+		return []*po.Execution{}, total, nil
 	}
 
 	var rows []*po.Execution

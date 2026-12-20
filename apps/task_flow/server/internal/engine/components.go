@@ -91,7 +91,7 @@ func (c *ExecutionReserveComponent) Confirm(ctx context.Context, txID string) (*
 	}
 	switch {
 	case exec.TxID == txID && (exec.Status == po.StatusQueued || exec.Status == po.StatusRunning ||
-		exec.Status == po.StatusSucceeded || exec.Status == po.StatusFailed):
+		exec.Status == po.StatusSucceeded || exec.Status == po.StatusFailed || exec.Status == po.StatusCancelled):
 		return &tcc.TCCResp{ComponentID: c.ID(), TXID: txID, ACK: true}, nil
 	default:
 		return nil, fmt.Errorf("confirm failed: execution %d in status %s (tx %s)", execID, exec.Status, txID)

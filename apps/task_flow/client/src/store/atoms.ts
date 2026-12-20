@@ -74,13 +74,18 @@ export async function refreshExecutions(
 ): Promise<void> {
   const filter = { ...store.get(execFilterAtom), ...override };
   store.set(execFilterAtom, filter);
-  const page = await api.listExecutions({
-    page: filter.page,
-    page_size: filter.pageSize,
-    task_type: filter.taskType,
-    status: filter.status,
-  });
-  store.set(executionsAtom, page);
+  try {
+    const page = await api.listExecutions({
+      page: filter.page,
+      page_size: filter.pageSize,
+      task_type: filter.taskType,
+      status: filter.status,
+    });
+    // Every request publishes a fresh filter object, even on refresh.
+    if (store.get(execFilterAtom) === filter) store.set(executionsAtom, page);
+  } catch (error) {
+    if (store.get(execFilterAtom) === filter) throw error;
+  }
 }
 
 export async function refreshRecords(): Promise<void> {

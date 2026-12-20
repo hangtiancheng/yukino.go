@@ -3,7 +3,9 @@ package task
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/common/consts"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/common/model/po"
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/pkg/mysql"
 )
@@ -76,4 +78,37 @@ func (t *TaskDAO) CountGroupByMinute(ctx context.Context, startTimeStr, endTimeS
 
 	var res []*po.MinuteTaskCnt
 	return res, t.client.DB.WithContext(ctx).Raw(SQLGetMinuteTaskCnt, startTimeStr, endTimeStr).Scan(&res).Error
+}
+
+// Claim atomically checks the authoritative timer status and claims this occurrence.
+// A cached task or a negative Bloom lookup alone cannot authorize a callback.
+func (t *TaskDAO) Claim(ctx context.Context, timerID uint, at time.Time) (bool, error) {
+	if t == nil || t.client == nil || t.client.DB == nil || ctx == nil {
+		return false, errors.New("task dao and context are required")
+	}
+	db := t.client.DB.WithContext(ctx)
+	enabled := db.Model(&po.Timer{}).Select("1").Where("id = ? AND status = ?", timerID, consts.Enable)
+	result := db.Model(&po.Task{}).
+		Where("timer_id = ? AND run_timer = ? AND status = ?", timerID, at, consts.NotRun).
+		Where("EXISTS (?)", enabled).Update("status", consts.Running)
+	return result.RowsAffected == 1, result.Error
+}
+
+func (t *TaskDAO) Finish(ctx context.Context, timerID uint, at time.Time, status consts.TaskStatus, output string, cost time.Duration) error {
+	if t == nil || t.client == nil || t.client.DB == nil || ctx == nil {
+		return errors.New("task dao and context are required")
+	}
+	if status != consts.Succeed && status != consts.Failed {
+		return errors.New("invalid final task status")
+	}
+	result := t.client.DB.WithContext(ctx).Model(&po.Task{}).
+		Where("timer_id = ? AND run_timer = ? AND status = ?", timerID, at, consts.Running).
+		Updates(map[string]any{"status": status, "output": output, "cost_time": cost.Milliseconds()})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("task is no longer running")
+	}
+	return nil
 }

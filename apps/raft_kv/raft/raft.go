@@ -455,7 +455,7 @@ func (rf *Raft) getApplyLogsLocked() []ApplyMsg {
 		}
 		msgs = append(msgs, ApplyMsg{
 			CommandValid: true,
-			Command:      rf.logs[si].Command,
+			Command:      bytes.Clone(rf.logs[si].Command),
 			CommandIndex: rf.lastApplied,
 		})
 	}
@@ -865,34 +865,31 @@ func (rf *Raft) handleAppendEntries(args *AppendEntriesArgs, reply *AppendEntrie
 			}
 		}
 	default:
-		// Append or overwrite entries one by one instead of truncating
-		// eagerly: a delayed RPC may carry entries this node already
-		// has, and blindly truncating could "take back" committed log.
-		for _, entry := range args.Entries {
-			if entry.Index > rf.getLastLogIndexLocked() {
-				rf.logs = append(rf.logs, entry)
-				changed = true
-				continue
-			}
-			si := rf.getSlicesIndexFromLogIndexLocked(entry.Index)
-			if rf.logs[si].Term == entry.Term {
-				if !bytes.Equal(rf.logs[si].Command, entry.Command) {
-					// Same index and term but different commands
-					// violates the Log Matching property. Overwrite and
-					// leave a loud trace instead of aborting the
-					// process as the C++ assertion did.
-					rf.logger.Error("log matching property violated; overwriting entry",
-						"index", entry.Index, "term", entry.Term, "leader", args.LeaderId)
-					rf.logs[si] = entry
-					changed = true
+		// Validate the entire batch before modifying the log. A delayed
+		// append may match only a prefix of a longer local log.
+		if !validLogSequence(args.PrevLogIndex, args.PrevLogTerm, args.Term, args.Entries) {
+			reply.UpdateNextIndex = args.PrevLogIndex + 1
+			return
+		}
+		for i, entry := range args.Entries {
+			si := entry.Index - rf.lastSnapshotIncludeIndex - 1
+			if si < len(rf.logs) {
+				local := rf.logs[si]
+				if local.Term == entry.Term && bytes.Equal(local.Command, entry.Command) {
+					continue
 				}
-				continue
+				if local.Term == entry.Term || entry.Index <= rf.commitIndex {
+					reply.UpdateNextIndex = entry.Index
+					return
+				}
 			}
-			// Conflict: drop this entry and everything after it, then
-			// take the leader's version. Later loop iterations hit the
-			// append branch above.
-			rf.logs = append(rf.logs[:si], entry)
+			rf.logs = rf.logs[:si]
+			for _, incoming := range args.Entries[i:] {
+				incoming.Command = bytes.Clone(incoming.Command)
+				rf.logs = append(rf.logs, incoming)
+			}
 			changed = true
+			break
 		}
 		if args.LeaderCommit > rf.commitIndex {
 			// Only entries matched by this RPC are known to belong to the leader.
@@ -1072,6 +1069,9 @@ func (rf *Raft) readPersist(data []byte) error {
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&state); err != nil {
 		return fmt.Errorf("decode raft state: %w", err)
 	}
+	if !validLogSequence(state.LastSnapshotIncludeIndex, state.LastSnapshotIncludeTerm, state.CurrentTerm, state.Logs) {
+		return fmt.Errorf("invalid persisted log sequence after snapshot %d", state.LastSnapshotIncludeIndex)
+	}
 	rf.currentTerm = state.CurrentTerm
 	rf.votedFor = state.VotedFor
 	rf.lastSnapshotIncludeIndex = state.LastSnapshotIncludeIndex
@@ -1085,4 +1085,17 @@ func (rf *Raft) readPersist(data []byte) error {
 // when several followers time out at the same instant.
 func randomizedElectionTimeout() time.Duration {
 	return MinElectionTimeout + rand.N(MaxElectionTimeout-MinElectionTimeout)
+}
+
+func validLogSequence(index, term, currentTerm int, entries []LogEntry) bool {
+	if index < 0 || term < 0 || term > currentTerm {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Index <= index || entry.Index != index+1 || entry.Term < term || entry.Term > currentTerm {
+			return false
+		}
+		index, term = entry.Index, entry.Term
+	}
+	return true
 }

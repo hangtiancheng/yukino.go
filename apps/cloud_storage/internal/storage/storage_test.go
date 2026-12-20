@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -401,5 +402,35 @@ func TestFailedReplacementPreservesPublishedObject(t *testing.T) {
 	data, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != http.StatusOK || string(data) != "original" {
 		t.Fatalf("download after failed replacement: status=%d body=%q err=%v", resp.StatusCode, data, err)
+	}
+}
+
+func TestDownloadURLRoundTrip(t *testing.T) {
+	svc, _ := newTestService(t)
+	srv := httptest.NewServer(svc.Handler())
+	defer srv.Close()
+	resp := upload(t, srv, "report #1%20.txt", []byte("body"), "low")
+	defer resp.Body.Close()
+	var result struct{ Data struct{ URL string } }
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", result.Data.URL} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path == "" {
+			if !strings.Contains(string(body), `href="/download/report%20%231%2520.txt"`) {
+				t.Error("list link was not escaped")
+			}
+		} else if string(body) != "body" {
+			t.Errorf("download %q returned %q", path, body)
+		}
 	}
 }

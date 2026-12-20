@@ -266,7 +266,7 @@ func (e *Executor) finalize(ctx context.Context, exec *po.Execution, result *llm
 
 	if status == po.StatusSucceeded && exec.TaskType == po.TaskTypeScheduled {
 		if err := e.dao.DB().WithContext(ctx).Model(&po.ScheduledTask{}).
-			Where("id = ?", exec.TaskID).
+			Where("id = ? AND (last_fire_at IS NULL OR last_fire_at < ?)", exec.TaskID, exec.FireAt).
 			Update("last_fire_at", exec.FireAt).Error; err != nil {
 			slog.Warn("update last_fire_at", "task_id", exec.TaskID, "err", err)
 		}

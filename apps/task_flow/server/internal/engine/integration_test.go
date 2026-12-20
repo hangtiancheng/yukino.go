@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +50,15 @@ func integrationDB(t *testing.T) (*gorm.DB, *redis.Client, *conf.Config) {
 	cfg, err := conf.Load(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if port := os.Getenv("TASK_FLOW_TEST_MYSQL_PORT"); port != "" {
+		cfg.MySQL.Port, err = strconv.Atoi(port)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if addr := os.Getenv("TASK_FLOW_TEST_REDIS_ADDR"); addr != "" {
+		cfg.Redis.Address = addr
 	}
 	name := fmt.Sprintf("task_flow_it_%d", time.Now().UnixNano())
 	admin, err := gorm.Open(gormmysql.Open(cfg.MySQL.DSN("")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -164,6 +175,13 @@ func TestTransactionalCaptureAndConcurrentRelay(t *testing.T) {
 		if err != nil || id != exec.ID {
 			t.Fatalf("duplicate resolved ID %d instead of %d: %v", id, exec.ID, err)
 		}
+		if candidate.TriggerInfo != exec.TriggerInfo || candidate.PromptSnapshot != exec.PromptSnapshot {
+			t.Fatal("duplicate did not recover the original payload")
+		}
+	}
+	rows, total, err := dao.New(db).ListExecutions(ctx, dao.ExecutionFilter{Page: math.MaxInt, PageSize: 20})
+	if err != nil || total != 20 || len(rows) != 0 {
+		t.Fatalf("out-of-range page returned %d of %d rows: %v", len(rows), total, err)
 	}
 	if err := db.Exec("CREATE TABLE audit_notes (content TEXT, location POINT)").Error; err != nil {
 		t.Fatal(err)
@@ -407,5 +425,22 @@ func TestMirrorReconcilesBeyondFirstPage(t *testing.T) {
 	raw, _ := client.HGet(ctx, key, fmt.Sprint(rows[0].ID)).Result()
 	if !strings.Contains(raw, po.StatusSucceeded) {
 		t.Fatalf("old-row update not reconciled: %s", raw)
+	}
+}
+
+func TestConfirmAfterUserCancellation(t *testing.T) {
+	db, _, _ := integrationDB(t)
+	d := dao.New(db)
+	ctx := t.Context()
+	row := &po.Execution{FireKey: "manual:cancel", FireAt: time.Now(), Status: po.StatusCancelled, TxID: "tx"}
+	if err := db.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+	component := NewExecutionReserveComponent(d, nil)
+	if resp, err := component.Confirm(ctx, row.TxID); err != nil || !resp.ACK {
+		t.Fatalf("confirm: %+v, %v", resp, err)
+	}
+	if current, err := d.GetExecution(ctx, row.ID); err != nil || current.Status != po.StatusCancelled {
+		t.Fatalf("cancelled execution changed: %+v, %v", current, err)
 	}
 }

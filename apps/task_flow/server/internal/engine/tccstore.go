@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"sync"
 	"time"
@@ -79,8 +80,8 @@ func (s *TXStore) TXUpdate(ctx context.Context, txID string, componentID string,
 			return err
 		}
 
-		var statuses map[string]*componentTryStatus
-		if err := json.Unmarshal([]byte(record.ComponentTryStatuses), &statuses); err != nil {
+		statuses, err := decodeStatuses(record.ComponentTryStatuses)
+		if err != nil {
 			return err
 		}
 		status, ok := statuses[componentID]
@@ -149,7 +150,8 @@ func (s *TXStore) GetHangingTXs(ctx context.Context) ([]*tcc.Transaction, error)
 	for _, record := range records {
 		tx, err := recordToTransaction(&record)
 		if err != nil {
-			return nil, err
+			slog.ErrorContext(ctx, "invalid transaction journal", "id", record.ID, "err", err)
+			continue
 		}
 		txs = append(txs, tx)
 	}
@@ -168,12 +170,32 @@ func (s *TXStore) GetTX(ctx context.Context, txID string) (*tcc.Transaction, err
 	return recordToTransaction(&record)
 }
 
-func recordToTransaction(record *po.TXRecord) (*tcc.Transaction, error) {
+func decodeStatuses(body string) (map[string]*componentTryStatus, error) {
 	var statuses map[string]*componentTryStatus
-	if err := json.Unmarshal([]byte(record.ComponentTryStatuses), &statuses); err != nil {
+	if err := json.Unmarshal([]byte(body), &statuses); err != nil {
 		return nil, err
 	}
+	if len(statuses) == 0 {
+		return nil, fmt.Errorf("empty transaction component list")
+	}
+	for id, status := range statuses {
+		if id == "" || status == nil || status.ComponentID != id {
+			return nil, fmt.Errorf("invalid transaction component %q", id)
+		}
+		switch tcc.ComponentTryStatus(status.TryStatus) {
+		case tcc.TryHanging, tcc.TrySuccessful, tcc.TryFailure:
+		default:
+			return nil, fmt.Errorf("invalid try status for component %q", id)
+		}
+	}
+	return statuses, nil
+}
 
+func recordToTransaction(record *po.TXRecord) (*tcc.Transaction, error) {
+	statuses, err := decodeStatuses(record.ComponentTryStatuses)
+	if err != nil {
+		return nil, err
+	}
 	components := make([]*tcc.ComponentTryEntity, 0, len(statuses))
 	for _, status := range statuses {
 		components = append(components, &tcc.ComponentTryEntity{
@@ -182,14 +204,12 @@ func recordToTransaction(record *po.TXRecord) (*tcc.Transaction, error) {
 		})
 	}
 
-	txStatus := tcc.TXHanging
-	switch record.Status {
-	case tcc.TXSuccessful.String():
-		txStatus = tcc.TXSuccessful
-	case tcc.TXFailure.String():
-		txStatus = tcc.TXFailure
+	txStatus := tcc.TXStatus(record.Status)
+	switch txStatus {
+	case tcc.TXHanging, tcc.TXSuccessful, tcc.TXFailure:
+	default:
+		return nil, fmt.Errorf("invalid transaction status %q", record.Status)
 	}
-
 	return &tcc.Transaction{
 		TXID:       strconv.FormatUint(uint64(record.ID), 10),
 		Status:     txStatus,
