@@ -4,148 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Yukino Cloud Storage</title>
-    <style>
-      :root {
-        --primary-color: #2c3e50;
-        --secondary-color: #3498db;
-        --background: #f5f6fa;
-        --card-bg: #ffffff;
-      }
-
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-        font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
-      }
-
-      body {
-        background-color: var(--background);
-        padding: 2rem;
-      }
-
-      .container {
-        max-width: 1200px;
-        margin: 0 auto;
-      }
-
-      h1 {
-        text-align: center;
-        color: var(--primary-color);
-        margin-bottom: 2rem;
-        font-size: 2.5rem;
-        text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.1);
-      }
-
-      .upload-section,
-      .file-list {
-        background: var(--card-bg);
-        border-radius: 10px;
-        padding: 2rem;
-        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-      }
-
-      .upload-section {
-        margin-bottom: 2rem;
-      }
-
-      .form-group {
-        margin-bottom: 1.5rem;
-      }
-
-      label {
-        display: block;
-        margin-bottom: 0.5rem;
-        color: var(--primary-color);
-        font-weight: 500;
-      }
-
-      input[type="file"] {
-        border: 2px dashed #ddd;
-        padding: 1rem;
-        width: 100%;
-        border-radius: 5px;
-        cursor: pointer;
-      }
-
-      .storage-type {
-        display: flex;
-        gap: 1rem;
-        margin: 1rem 0;
-      }
-
-      .storage-type label {
-        background: #f0f0f0;
-        padding: 0.8rem 1.5rem;
-        border-radius: 5px;
-        cursor: pointer;
-        transition: all 0.3s ease;
-      }
-
-      .storage-type input:checked + label {
-        background: var(--secondary-color);
-        color: white;
-      }
-
-      button {
-        background: var(--secondary-color);
-        color: white;
-        border: none;
-        padding: 0.8rem 1.5rem;
-        border-radius: 5px;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
-      }
-
-      button:hover {
-        opacity: 0.9;
-        transform: translateY(-2px);
-      }
-
-      .status {
-        margin-top: 1rem;
-        color: var(--primary-color);
-        min-height: 1.2em;
-      }
-
-      .file-item {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 1rem;
-        border-bottom: 1px solid #eee;
-      }
-
-      .file-info {
-        display: flex;
-        gap: 1rem;
-        align-items: center;
-        flex-wrap: wrap;
-      }
-
-      .file-type {
-        background: #eee;
-        padding: 0.3rem 0.8rem;
-        border-radius: 5px;
-        font-size: 0.9rem;
-      }
-
-      .download {
-        background: var(--secondary-color);
-        color: #fff;
-        text-decoration: none;
-        padding: 0.5rem 1rem;
-        border-radius: 5px;
-      }
-
-      .empty {
-        color: #888;
-        padding: 1rem 0;
-      }
-    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
     <link rel="icon" type="image/svg+xml" href="/h-mark.svg" media="(prefers-color-scheme: light)" />
     <link rel="icon" type="image/svg+xml" href="/h-icon.svg" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/png" sizes="1024x1024" href="/h-mark.png" media="(prefers-color-scheme: light)" />
@@ -154,68 +13,83 @@
     <script src="/theme-icon.js"></script>
   </head>
 
-  <body>
-    <div class="container">
-      <h1>&#128193; Yukino Cloud Storage</h1>
+  <body class="bg-[#f5f6fa] p-4 font-['Segoe_UI',Tahoma,Geneva,Verdana,sans-serif] sm:p-8">
+    <main class="mx-auto max-w-[1200px]">
+      <h1 class="mb-8 text-center text-3xl font-bold text-[#2c3e50] text-shadow-sm sm:text-[2.5rem]">
+        <svg aria-hidden="true" class="inline-block size-[1em] align-[-0.1em] fill-sky-700" viewBox="0 0 24 24">
+          <path d="M2 6a2 2 0 0 1 2-2h6l2 2h8a2 2 0 0 1 2 2v1H2zM2 10.5h20V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" />
+        </svg>
+        Yukino Cloud Storage
+      </h1>
 
-      <div class="upload-section">
-        <div class="form-group">
-          <label for="fileInput">Select file</label>
-          <input type="file" id="fileInput" />
+      <section class="mb-8 rounded-[10px] bg-white p-5 text-[#2c3e50] shadow-md sm:p-8">
+        <div class="mb-6">
+          <label class="mb-2 block font-medium" for="fileInput">Select file</label>
+          <input
+            type="file"
+            id="fileInput"
+            class="w-full cursor-pointer rounded-md border-2 border-dashed border-gray-300 p-2 text-sm file:mr-2 file:cursor-pointer file:rounded-md file:bg-gray-100 file:px-3 file:py-1 file:font-medium hover:file:bg-gray-200 sm:p-4 sm:text-base"
+          />
         </div>
 
-        <div class="form-group">
-          <label>Storage tier</label>
-          <div class="storage-type">
-            <div>
-              <input
-                type="radio"
-                name="storageType"
-                id="deepStorage"
-                value="deep"
-                checked
-              />
-              <label for="deepStorage">Deep (compressed)</label>
-            </div>
-            <div>
-              <input
-                type="radio"
-                name="storageType"
-                id="lowStorage"
-                value="low"
-              />
-              <label for="lowStorage">Low (verbatim)</label>
-            </div>
+        <fieldset class="mb-6">
+          <legend class="mb-2 font-medium">Storage tier</legend>
+          <div class="grid gap-4 sm:flex">
+            <label
+              for="deepStorage"
+              class="cursor-pointer rounded-md bg-gray-100 px-6 py-3 text-center font-medium transition-colors has-checked:bg-sky-700 has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-sky-700"
+            >
+              <input class="sr-only" type="radio" name="storageType" id="deepStorage" value="deep" checked />
+              Deep (compressed)
+            </label>
+            <label
+              for="lowStorage"
+              class="cursor-pointer rounded-md bg-gray-100 px-6 py-3 text-center font-medium transition-colors has-checked:bg-sky-700 has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-sky-700"
+            >
+              <input class="sr-only" type="radio" name="storageType" id="lowStorage" value="low" />
+              Low (verbatim)
+            </label>
           </div>
-        </div>
+        </fieldset>
 
-        <button type="button" onclick="uploadFile()">
+        <button
+          type="button"
+          class="cursor-pointer rounded-md bg-sky-700 px-6 py-3 text-white hover:bg-sky-800 motion-safe:transition motion-safe:hover:-translate-y-0.5"
+          onclick="uploadFile()"
+        >
           &#11014;&#65039; Upload
         </button>
-        <p id="status" class="status"></p>
-      </div>
+        <p id="status" class="mt-4 min-h-[1.2em]" role="status"></p>
+      </section>
 
-      <div class="file-list">
-        <h3>Stored files</h3>
-        {{if .Files}} {{range .Files}}
-        <div class="file-item">
-          <div class="file-info">
-            <span>&#128196; {{.Name}}</span>
-            <span class="file-type"
-              >{{if eq .Type "deep"}}Deep{{else}}Low{{end}}</span
-            >
+      <section class="rounded-[10px] bg-white p-5 shadow-md sm:p-8">
+        <h2 class="text-lg font-bold">Stored files</h2>
+        {{range .Files}}
+        <div class="flex flex-col items-start justify-between gap-4 border-b border-gray-200 py-4 sm:flex-row sm:items-center sm:px-4">
+          <div class="flex min-w-0 flex-wrap items-center gap-4">
+            <span class="min-w-0 wrap-anywhere">
+              <svg aria-hidden="true" class="inline-block size-5 align-text-bottom fill-none stroke-sky-700" viewBox="0 0 24 24" stroke-width="1.75" stroke-linejoin="round">
+                <path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h6" />
+              </svg>
+              {{.Name}}
+            </span>
+            <span class="rounded-md bg-gray-100 px-2 py-1 text-sm">
+              {{if eq .Type "deep"}}Deep{{else}}Low{{end}}
+            </span>
             <span>{{.Size}}</span>
             <span>{{.Time}}</span>
           </div>
-          <a class="download" href="{{.URL}}" download
-            >&#11015;&#65039; Download</a
-          >
+          <a
+            class="shrink-0 rounded-md bg-sky-700 px-4 py-2 text-white hover:bg-sky-800"
+            href="{{.URL}}"
+            download
+          >&#11015;&#65039; Download</a>
         </div>
-        {{end}} {{else}}
-        <p class="empty">No files uploaded yet.</p>
+        {{else}}
+        <p class="py-4 text-gray-500">No files uploaded yet.</p>
         {{end}}
-      </div>
-    </div>
+      </section>
+    </main>
 
     <script>
       async function uploadFile() {
