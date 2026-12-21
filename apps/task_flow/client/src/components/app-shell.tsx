@@ -1,8 +1,16 @@
 import { customElement, state } from "@yukino.js/lit-jsx";
-import { Router } from "@lit-labs/router";
+import {
+  createBrowserRouter,
+  Link,
+  NavLink,
+  router,
+  RoutedElement,
+  type RouteConfig,
+  type RouteProps,
+} from "@yukino.js/lit-jsx/community";
+import { keyed } from "lit/directives/keyed.js";
 import { store, toastAtom } from "@/store/atoms";
 import { Icon, type IconName } from "@/components/icon";
-import { LightDomElement } from "@/components/base";
 import { api } from "@/api/client";
 import "@/pages/dashboard";
 import "@/pages/scheduled";
@@ -16,7 +24,7 @@ interface NavItem {
   path: string;
   label: string;
   icon: IconName;
-  tag: string;
+  element: RouteConfig["element"];
 }
 
 const navItems: NavItem[] = [
@@ -24,44 +32,71 @@ const navItems: NavItem[] = [
     path: "/",
     label: "Dashboard",
     icon: "layout-dashboard",
-    tag: "dashboard-page",
+    element: () => <dashboard-page />,
   },
   {
     path: "/scheduled",
     label: "Scheduled tasks",
     icon: "calendar-clock",
-    tag: "scheduled-page",
+    element: () => <scheduled-page />,
   },
   {
     path: "/conditions",
     label: "Condition tasks",
     icon: "zap",
-    tag: "conditions-page",
+    element: () => <conditions-page />,
   },
   {
     path: "/executions",
     label: "Executions",
     icon: "history",
-    tag: "executions-page",
+    element: () => <executions-page />,
   },
   {
     path: "/records",
     label: "Risk records",
     icon: "database",
-    tag: "records-page",
+    element: () => <records-page />,
   },
   {
     path: "/monitor",
     label: "Cluster monitor",
     icon: "activity",
-    tag: "monitor-page",
+    element: () => <monitor-page />,
   },
 ];
 
+function NotFound() {
+  return (
+    <div class="flex flex-col items-center gap-3 py-24 text-base-content/50">
+      <Icon name="alert-triangle" class="h-10 w-10" />
+      <div>Page not found</div>
+      <Link to="/" className="btn rounded-full btn-primary btn-sm">
+        Back to dashboard
+      </Link>
+    </div>
+  );
+}
+
+const routes: RouteConfig[] = [
+  ...navItems,
+  {
+    path: "/executions/:id",
+    element: ({ params }: RouteProps) => {
+      const id = Number(params.id);
+      if (!/^\d+$/.test(params.id) || !Number.isSafeInteger(id) || id < 1) {
+        return <NotFound />;
+      }
+      // Each detail page loads its execution when connected.
+      return keyed(id, <execution-detail-page executionId={id} />);
+    },
+  },
+  { path: "*", element: NotFound },
+];
+
 @customElement("app-shell")
-export class AppShell extends LightDomElement {
+export class AppShell extends RoutedElement {
   @state() private toast = store.get(toastAtom);
-  @state() private path = window.location.pathname;
   @state() private authenticationRequired = false;
   @state() private token = "";
   @state() private authError = "";
@@ -70,45 +105,12 @@ export class AppShell extends LightDomElement {
     this.authenticationRequired = true;
   };
 
-  private routes = new Router(
-    this,
-    [
-      { path: "/", render: () => <dashboard-page /> },
-      { path: "/scheduled", render: () => <scheduled-page /> },
-      { path: "/conditions", render: () => <conditions-page /> },
-      { path: "/executions", render: () => <executions-page /> },
-      {
-        path: "/executions/:id",
-        render: (params) => (
-          <execution-detail-page executionId={Number(params.id ?? 0)} />
-        ),
-      },
-      { path: "/records", render: () => <records-page /> },
-      { path: "/monitor", render: () => <monitor-page /> },
-    ],
-    {
-      fallback: {
-        render: () => (
-          <div class="flex flex-col items-center gap-3 py-24 text-base-content/50">
-            <Icon name="alert-triangle" class="h-10 w-10" />
-            <div>Page not found</div>
-            <a href="/" class="btn rounded-full btn-primary btn-sm">
-              Back to dashboard
-            </a>
-          </div>
-        ),
-      },
-    },
-  );
-
   private toastTimer: number | undefined;
   private unsubToast: (() => void) | undefined;
-  private onPopState = () => {
-    this.path = window.location.pathname;
-  };
 
   connectedCallback(): void {
     super.connectedCallback();
+    createBrowserRouter(routes);
     this.unsubToast = store.sub(toastAtom, () => {
       this.toast = store.get(toastAtom);
       window.clearTimeout(this.toastTimer);
@@ -116,53 +118,36 @@ export class AppShell extends LightDomElement {
         this.toast = null;
       }, 3200);
     });
-    window.addEventListener("popstate", this.onPopState);
-    document.addEventListener("click", this.trackNav, true);
     window.addEventListener("task-flow-auth-required", this.onAuthRequired);
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    router.stop();
     this.unsubToast?.();
-    window.removeEventListener("popstate", this.onPopState);
-    document.removeEventListener("click", this.trackNav, true);
     window.removeEventListener("task-flow-auth-required", this.onAuthRequired);
     window.clearTimeout(this.toastTimer);
   }
 
-  private trackNav = (e: MouseEvent) => {
-    const anchor = (e.target as HTMLElement | null)?.closest?.("a");
-    if (anchor?.href) {
-      window.setTimeout(() => {
-        this.path = window.location.pathname;
-      }, 0);
-    }
-  };
-
-  private isActive(item: NavItem): boolean {
-    if (item.path === "/") return this.path === "/";
-    return this.path.startsWith(item.path);
-  }
-
   private navLink(item: NavItem) {
-    const active = this.isActive(item);
     return (
-      <a
+      <NavLink
         aria-label={item.label}
-        aria-current={active ? "page" : undefined}
-        href={item.path}
+        to={item.path}
         yukino-sentry-view="app-nav"
         yukino-sentry-ev={`nav${item.path === "/" ? "-dashboard" : item.path.replace(/\//g, "-")}`}
         yukino-sentry-msg={item.label}
-        class={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-          active
-            ? "bg-base-300/70 text-base-content"
-            : "text-base-content/70 hover:bg-base-200 hover:text-base-content"
-        }`}
+        className={({ isActive }) =>
+          `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+            isActive
+              ? "bg-base-300/70 text-base-content"
+              : "text-base-content/70 hover:bg-base-200 hover:text-base-content"
+          }`
+        }
       >
         <Icon name={item.icon} class="h-4.5 w-4.5" />
         <span class="hidden whitespace-nowrap sm:inline">{item.label}</span>
-      </a>
+      </NavLink>
     );
   }
 
@@ -203,14 +188,14 @@ export class AppShell extends LightDomElement {
           Skip to content
         </a>
         <aside class="sticky top-0 z-20 flex w-full shrink-0 flex-col border-b border-base-300/50 bg-base-200 px-3 py-3 lg:h-screen lg:w-64 lg:border-r lg:border-b-0 lg:py-7">
-          <a href="/" class="mb-3 flex items-center gap-3 px-3 lg:mb-8">
+          <Link to="/" className="mb-3 flex items-center gap-3 px-3 lg:mb-8">
             <span class="flex h-9 w-9 items-center justify-center rounded-lg border border-base-300 bg-base-100 text-base-content">
               <Icon name="zap" class="h-5 w-5" />
             </span>
             <span class="flex flex-col leading-tight">
               <span class="text-lg font-semibold tracking-tight">TaskFlow</span>
             </span>
-          </a>
+          </Link>
 
           <nav
             aria-label="Main navigation"
@@ -224,7 +209,7 @@ export class AppShell extends LightDomElement {
           id="main-content"
           class="min-w-0 flex-1 px-4 py-6 sm:px-8 lg:px-12 lg:py-12"
         >
-          <div class="mx-auto max-w-6xl">{this.routes.outlet()}</div>
+          <div class="mx-auto max-w-6xl">{router.render()}</div>
         </main>
 
         {this.toastNode()}

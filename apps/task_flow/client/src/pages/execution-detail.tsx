@@ -1,4 +1,5 @@
 import { customElement, property, state } from "@yukino.js/lit-jsx";
+import { Link } from "@yukino.js/lit-jsx/community";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { AtomElement } from "@/components/base";
 import { Icon } from "@/components/icon";
@@ -134,14 +135,15 @@ export class ExecutionDetailPage extends AtomElement {
       <div yukino-sentry-view="execution-detail">
         <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
-            <a
-              href="/executions"
-              class="btn btn-circle rounded-full btn-ghost btn-sm"
+            <Link
+              to="/executions"
+              aria-label="Back to executions"
+              className="btn btn-circle rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="execution-back"
               yukino-sentry-msg="Back to executions"
             >
               <Icon name="chevron-left" class="h-4 w-4" />
-            </a>
+            </Link>
             <div>
               <div class="flex items-center gap-2 text-lg font-semibold">
                 Execution #{this.executionId}

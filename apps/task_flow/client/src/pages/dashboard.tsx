@@ -1,4 +1,5 @@
 import { customElement } from "@yukino.js/lit-jsx";
+import { Link } from "@yukino.js/lit-jsx/community";
 import { AtomElement } from "@/components/base";
 import { Icon } from "@/components/icon";
 import {
@@ -145,16 +146,16 @@ export class DashboardPage extends AtomElement {
                   {formatTime(exec.fire_at)}
                 </td>
                 <td class="text-right">
-                  <a
-                    href={`/executions/${exec.id}`}
-                    class="btn rounded-full btn-ghost btn-xs"
+                  <Link
+                    to={`/executions/${exec.id}`}
+                    className="btn rounded-full btn-ghost btn-xs"
                     yukino-sentry-ev="dashboard-execution-open"
                     yukino-sentry-msg={exec.task_name}
                     yukino-sentry-execution-id={String(exec.id)}
                   >
                     Details
                     <Icon name="chevron-right" class="h-3 w-3" />
-                  </a>
+                  </Link>
                 </td>
               </tr>
             ))}
@@ -249,15 +250,15 @@ export class DashboardPage extends AtomElement {
                   <Icon name="history" class="h-4 w-4 text-primary" />
                   Recent executions
                 </div>
-                <a
-                  href="/executions"
-                  class="btn rounded-full btn-ghost btn-xs"
+                <Link
+                  to="/executions"
+                  className="btn rounded-full btn-ghost btn-xs"
                   yukino-sentry-ev="dashboard-all-records"
                   yukino-sentry-msg="Open all executions"
                 >
                   All records
                   <Icon name="external-link" class="h-3 w-3" />
-                </a>
+                </Link>
               </div>
               {this.recentRows()}
             </div>

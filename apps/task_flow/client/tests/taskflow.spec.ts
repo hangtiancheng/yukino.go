@@ -17,6 +17,9 @@ test("navigation, light DOM and responsive workspace", async ({ page }) => {
     await page.getByRole("link", { name: label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(
+      page.locator('nav [aria-current="page"]'),
+    ).toHaveAccessibleName(label);
+    await expect(
       page.getByRole("heading", { name: label, exact: true }),
     ).toBeVisible();
   }
@@ -34,6 +37,68 @@ test("navigation, light DOM and responsive workspace", async ({ page }) => {
     ),
   ).toBeTruthy();
   expect(errors).toEqual([]);
+});
+
+test("execution links keep the shell, filters and browser history", async ({
+  page,
+}) => {
+  const item = {
+    id: 42,
+    task_name: "Route test",
+    task_type: "scheduled",
+    status: "failed",
+    fire_at: new Date().toISOString(),
+    tokens_prompt: 0,
+    tokens_output: 0,
+  };
+  await page.route("**/api/v1/executions?*", (route) =>
+    route.fulfill({
+      json: { data: { items: [item], total: 1, page: 1, page_size: 15 } },
+    }),
+  );
+  await page.route("**/api/v1/executions/42", (route) =>
+    route.fulfill({ json: { data: item } }),
+  );
+  await page.route("**/api/v1/executions/42/report", (route) =>
+    route.fulfill({ body: "Execution report" }),
+  );
+  await page.goto("/executions?from=test");
+  const shell = page.locator("app-shell");
+  await shell.evaluate((node) => node.setAttribute("data-test-mounted", "yes"));
+  const filter = page.locator("select").nth(1);
+  await filter.selectOption("failed");
+  const details = page.getByRole("link", { name: "Details" });
+  await expect(details).toHaveAttribute("yukino-sentry-execution-id", "42");
+  await details.click();
+  await expect(page).toHaveURL(/\/executions\/42$/);
+  await expect(page.locator(".report-body")).toContainText("Execution report");
+  await expect(page.locator('nav [aria-current="page"]')).toHaveAccessibleName(
+    "Executions",
+  );
+  await page.goBack();
+  await expect(page).toHaveURL(/\/executions\?from=test$/);
+  await expect(filter).toHaveValue("failed");
+  await page.goForward();
+  await expect(page.locator("execution-detail-page")).toContainText(
+    "Route test",
+  );
+  await expect(shell).toHaveAttribute("data-test-mounted", "yes");
+  await page.reload();
+  await expect(page.locator(".report-body")).toContainText("Execution report");
+  await page.getByRole("link", { name: "Back to executions" }).click();
+  await expect(page).toHaveURL(/\/executions$/);
+});
+
+test("unknown paths and invalid execution IDs show the fallback", async ({
+  page,
+}) => {
+  await page.goto("/executions-extra");
+  await expect(page.getByText("Page not found")).toBeVisible();
+  await expect(page.locator('nav [aria-current="page"]')).toHaveCount(0);
+  await page.goto("/executions/invalid");
+  await expect(page.getByText("Page not found")).toBeVisible();
+  await page.getByRole("link", { name: "Back to dashboard" }).click();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 });
 
 test("unsafe record stays text and produces a durable condition execution", async ({

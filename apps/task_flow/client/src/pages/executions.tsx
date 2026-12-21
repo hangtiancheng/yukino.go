@@ -1,4 +1,5 @@
 import { customElement } from "@yukino.js/lit-jsx";
+import { Link } from "@yukino.js/lit-jsx/community";
 import { AtomElement } from "@/components/base";
 import { Icon } from "@/components/icon";
 import {
@@ -174,16 +175,16 @@ export class ExecutionsPage extends AtomElement {
                       ).toLocaleString()}
                     </td>
                     <td class="text-right">
-                      <a
-                        href={`/executions/${exec.id}`}
-                        class="btn gap-1 rounded-full btn-ghost btn-xs"
+                      <Link
+                        to={`/executions/${exec.id}`}
+                        className="btn gap-1 rounded-full btn-ghost btn-xs"
                         yukino-sentry-ev="execution-open"
                         yukino-sentry-msg={exec.task_name}
                         yukino-sentry-execution-id={String(exec.id)}
                       >
                         Details
                         <Icon name="chevron-right" class="h-3 w-3" />
-                      </a>
+                      </Link>
                     </td>
                   </tr>
                 ))}

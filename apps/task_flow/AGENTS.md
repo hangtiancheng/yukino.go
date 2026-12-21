@@ -1,4 +1,4 @@
-请你实现企业级的条件任务和定时任务项目，前端 client 使用 lucide-static (不要手写 svg), tailwindcss (尽量不要手写 css), lit, @yukino.js/lit-jsx (调用 yukino-lit-jsx 技能) 和 @yukino.js/sentry (调用 yukino-sentry 技能), @lit-labs/router，jotai 实现精美的亮色模式页面；后端 server MUST 使用 yukino-http (调用 yukino-http 技能), yukino-cache (调用 yukino-cache-go 技能)、gorm、redis、mysql、mq (MUST 尽可能的使用消息队列, 可以使用 components/ 下提供的手写 mq)
+请你实现企业级的条件任务和定时任务项目，前端 client 使用 lucide-static (不要手写 svg), tailwindcss (尽量不要手写 css), lit, @yukino.js/lit-jsx (调用 yukino-lit-jsx 技能) 和 @yukino.js/sentry (调用 yukino-sentry 技能), @yukino.js/lit-jsx/community，jotai 实现精美的亮色模式页面；后端 server MUST 使用 yukino-http (调用 yukino-http 技能), yukino-cache (调用 yukino-cache-go 技能)、gorm、redis、mysql、mq (MUST 尽可能的使用消息队列, 可以使用 components/ 下提供的手写 mq)
 
 后端是单体服务、分布式部署, MUST 尽可能的修复 (如果有缺陷) 并使用 components/ 下提供的所有后端服务/分布式中会使用到的组件, 例如分布式锁、分布式缓存、tcc 分布式事务、time wheel 时间轮等等, 不要用社区依赖; MUST 做好幂等键, 保证某个条件的条件任务/某个时刻的定时任务不会被触发多次
 

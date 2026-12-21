@@ -1,6 +1,6 @@
 # TaskFlow
 
-Conditional and scheduled AI tasks, delivered by a distributed Go monolith. The light-mode workspace uses Lit, light DOM, @yukino.js/lit-jsx, Tailwind CSS, lucide-static, Jotai, @lit-labs/router, and @yukino.js/sentry. The visual design uses a neutral sidebar, white workspace, rounded controls, and compact English labels.
+Conditional and scheduled AI tasks, delivered by a distributed Go monolith. The light-mode workspace uses Lit, light DOM, @yukino.js/lit-jsx, Tailwind CSS, lucide-static, Jotai, the browser router from `@yukino.js/lit-jsx/community`, and @yukino.js/sentry. The visual design uses a neutral sidebar, white workspace, rounded controls, and compact English labels.
 
 Task definitions contain a prompt and an optional model. The openai/openai-go agent calls MySQL and Redis tools, then writes a Markdown report with execution metadata, evidence, recommendations, and a tool log.
 
@@ -38,9 +38,11 @@ go run ./cmd/task_flow --config conf.yml
 
 The example uses localhost:3306 and localhost:6379 and creates the `task_flow` schema. Change `mysql.database` to select another schema. Startup migrates control tables and installs transactional capture on existing business tables. A condition definition also installs capture on its watched table. Startup needs schema migration and TRIGGER privileges.
 
+The client uses local builds from the sibling repositories `yukino.js/packages/lit-jsx` and `yukino-sentry/sentry`. Build those packages before installing the workspace. After changing the router, rebuild `lit-jsx` and rerun the install to refresh the local dependency.
+
 ```sh
 cd client
-pnpm install --ignore-workspace --frozen-lockfile
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
