@@ -1,7 +1,3 @@
-// @ts-check
-"use strict";
-
-
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -18,7 +14,14 @@ const MODULES = {
   skiplist: "libs/yukino_skiplist",
 };
 
-function run(command) {
+type ModuleKey = keyof typeof MODULES;
+type ModuleVersions = Partial<Record<ModuleKey, string>>;
+
+function isModuleKey(key: string): key is ModuleKey {
+  return key in MODULES;
+}
+
+function run(command: string[]): void {
   console.log(`> ${command.join(" ")}`);
   const result = spawnSync(command[0], command.slice(1), { stdio: "inherit" });
   if (result.status !== 0) {
@@ -28,42 +31,44 @@ function run(command) {
   }
 }
 
-function normalizeVersion(ver) {
+function normalizeVersion(ver: string): string {
   return ver.startsWith("v") ? ver : `v${ver}`;
 }
 
-function isValidVersion(ver) {
+function isValidVersion(ver: string): boolean {
   return /^v\d+\.\d+\.\d+/.test(ver);
 }
 
-function readPackageVersion() {
+function readPackageVersion(): string {
   const pkgPath = path.join(ROOT_DIR, "package.json");
-  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
-  const ver = (pkg.version);
-  if (!ver) {
+  const pkg: { version?: unknown } = JSON.parse(
+    fs.readFileSync(pkgPath, "utf-8"),
+  );
+  const ver = pkg.version;
+  if (typeof ver !== "string" || ver.length === 0) {
     throw new Error("package.json does not contain a version field");
   }
   return normalizeVersion(ver);
 }
 
-
-function main(versions) {
-  let resolved;
+function main(versions?: ModuleVersions): void {
+  let resolved: ModuleVersions;
 
   if (!versions || Object.keys(versions).length === 0) {
     const ver = readPackageVersion();
     console.log(`No modules specified, using package.json version: ${ver}\n`);
-    resolved = (
-      Object.fromEntries(Object.keys(MODULES).map((k) => [k, ver]))
+    resolved = Object.fromEntries(
+      Object.keys(MODULES).map((k): [string, string] => [k, ver]),
     );
   } else {
     resolved = versions;
   }
 
-  const tagged = [];
+  const tagged: string[] = [];
 
   for (const [key, mod] of Object.entries(MODULES)) {
-    const raw = resolved[ (key)];
+    if (!isModuleKey(key)) continue;
+    const raw = resolved[key];
     if (!raw) continue;
     const ver = normalizeVersion(raw);
     if (!isValidVersion(ver)) {
@@ -84,13 +89,13 @@ function main(versions) {
   }
 }
 
-function parseArgs(argv) {
+function parseArgs(argv: string[]): ModuleVersions {
   const args = argv.slice(2);
   if (args.length === 0) {
     return {};
   }
 
-  const versions = {};
+  const versions: ModuleVersions = {};
   for (const arg of args) {
     const m = arg.match(/^--(\w+)=(.+)$/);
     if (!m) {
@@ -98,13 +103,13 @@ function parseArgs(argv) {
       process.exit(1);
     }
     const [, key, ver] = m;
-    if (!(key in MODULES)) {
+    if (!isModuleKey(key)) {
       console.error(
         `unknown module: ${key} (expected: ${Object.keys(MODULES).join(", ")})`,
       );
       process.exit(1);
     }
-    versions[ (key)] = ver;
+    versions[key] = ver;
   }
   return versions;
 }
@@ -124,3 +129,4 @@ export {
   readPackageVersion,
   MODULES,
 };
+export type { ModuleKey, ModuleVersions };

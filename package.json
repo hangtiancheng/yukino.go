@@ -9,7 +9,7 @@
   "scripts": {
     "lint": "go list -f '{{.Dir}}/...' -m | xargs golangci-lint run",
     "lint:fix": "go list -f '{{.Dir}}/...' -m | xargs golangci-lint run --fix",
-    "tag": "node scripts/tag.js",
+    "tag": "node scripts/tag.ts",
     "format:go": "gofmt -w ./",
     "format:task-flow": "pnpm --dir ./apps/task_flow/client format",
     "format": "run-p format:*",

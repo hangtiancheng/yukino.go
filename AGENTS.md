@@ -12,4 +12,4 @@
     - apps/raft_kv: linearizable Raft key-value store
     - apps/scheduled_task: distributed cron / scheduled task service
     - apps/task_flow: real enterprise conditional & scheduled task platform (server/ + client/ + docker)
-  - scripts/: repo tooling (go-deps.js, tag.js, rename.js)
+  - scripts/: repo tooling (go-deps.ts, tag.ts, rename.ts)

@@ -1,7 +1,3 @@
-// @ts-check
-"use strict";
-
-
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -20,10 +16,30 @@ const FALLBACK_IGNORED_DIRS = new Set([
   ".cache",
 ]);
 
+type RenameRule = [source: string, target: string];
+type CompiledRule = [pattern: RegExp, target: string];
 
+interface RenamePlan {
+  src: string;
+  dst: string;
+}
 
+interface RenameOptions {
+  root?: string;
+  dryRun?: boolean;
+  regex?: boolean;
+  respectGitignore?: boolean;
+}
 
-function applyLiteral(name, rules) {
+interface CliArgs {
+  rules: RenameRule[];
+  root: string;
+  apply: boolean;
+  regex: boolean;
+  noGitignore: boolean;
+}
+
+function applyLiteral(name: string, rules: RenameRule[]): string {
   let newName = name;
   for (const [source, target] of rules) {
     if (!source) continue;
@@ -32,7 +48,7 @@ function applyLiteral(name, rules) {
   return newName;
 }
 
-function applyRegex(name, compiled) {
+function applyRegex(name: string, compiled: CompiledRule[]): string {
   let newName = name;
   for (const [pattern, target] of compiled) {
     newName = newName.replace(pattern, target);
@@ -40,8 +56,7 @@ function applyRegex(name, compiled) {
   return newName;
 }
 
-
-function isGitRepo(root) {
+function isGitRepo(root: string): boolean {
   const result = spawnSync(
     "git",
     ["-C", root, "rev-parse", "--is-inside-work-tree"],
@@ -55,8 +70,8 @@ function isGitRepo(root) {
   );
 }
 
-function gitIgnored(root, candidates) {
-  if (candidates.length === 0) return new Set();
+function gitIgnored(root: string, candidates: string[]): Set<string> {
+  if (candidates.length === 0) return new Set<string>();
 
   const stdin = candidates.join("\x00");
   const result = spawnSync(
@@ -68,18 +83,17 @@ function gitIgnored(root, candidates) {
     },
   );
 
-  if (result.status !== 0 && result.status !== 1) return new Set();
+  if (result.status !== 0 && result.status !== 1) return new Set<string>();
   const output = (result.stdout ?? Buffer.alloc(0)).toString();
   const ignored = new Set(output.split("\x00").filter(Boolean));
   return ignored;
 }
 
-function isUnder(p, ancestors) {
+function isUnder(p: string, ancestors: string[]): boolean {
   return ancestors.some((a) => p === a || p.startsWith(a + path.sep));
 }
 
-
-function collectPaths(root, respectGitignore) {
+function collectPaths(root: string, respectGitignore: boolean): string[] {
   const allPaths = walkRecursive(root);
 
   if (respectGitignore && isGitRepo(root)) {
@@ -110,8 +124,8 @@ function collectPaths(root, respectGitignore) {
   return kept.sort((a, b) => b.length - a.length);
 }
 
-function walkRecursive(dir) {
-  const results = [];
+function walkRecursive(dir: string): string[] {
+  const results: string[] = [];
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = path.join(dir, entry.name);
@@ -123,13 +137,16 @@ function walkRecursive(dir) {
   return results;
 }
 
-
-function buildPlans(paths, rules, regex) {
-  const compiled = regex
-    ? rules.map(([src, dst]) => [new RegExp(src), dst])
+function buildPlans(
+  paths: string[],
+  rules: RenameRule[],
+  regex: boolean,
+): RenamePlan[] {
+  const compiled: CompiledRule[] = regex
+    ? rules.map(([src, dst]): CompiledRule => [new RegExp(src), dst])
     : [];
 
-  const plans = [];
+  const plans: RenamePlan[] = [];
   for (const src of paths) {
     const baseName = path.basename(src);
     const newName = regex
@@ -141,7 +158,10 @@ function buildPlans(paths, rules, regex) {
   return plans;
 }
 
-function execute(plans, dryRun) {
+function execute(
+  plans: RenamePlan[],
+  dryRun: boolean,
+): [renamed: number, skipped: number] {
   let succeeded = 0;
   let skipped = 0;
   for (const plan of plans) {
@@ -157,8 +177,10 @@ function execute(plans, dryRun) {
   return [succeeded, skipped];
 }
 
-
-function renamePaths(rules, options = {}) {
+function renamePaths(
+  rules: RenameRule[],
+  options: RenameOptions = {},
+): [renamed: number, skipped: number] {
   const rootPath = path.resolve(options.root ?? ".");
   if (!fs.existsSync(rootPath) || !fs.statSync(rootPath).isDirectory()) {
     throw new Error(`root is not a directory: ${rootPath}`);
@@ -169,9 +191,8 @@ function renamePaths(rules, options = {}) {
   return execute(plans, options.dryRun ?? true);
 }
 
-
-function parseCliRules(raw) {
-  const rules = [];
+function parseCliRules(raw: string[]): RenameRule[] {
+  const rules: RenameRule[] = [];
   for (const item of raw) {
     if (!item.includes("=>")) {
       throw new Error(`invalid rule (expected SOURCE=>TARGET): '${item}'`);
@@ -182,11 +203,10 @@ function parseCliRules(raw) {
   return rules;
 }
 
-
-function parseCliArgs(argv) {
+function parseCliArgs(argv: string[]): CliArgs {
   const args = argv.slice(2);
-  const ruleArgs = [];
-  const result = {
+  const ruleArgs: string[] = [];
+  const result: CliArgs = {
     rules: [],
     root: ".",
     apply: false,
@@ -212,19 +232,19 @@ function parseCliArgs(argv) {
   return result;
 }
 
-function main(argv) {
+function main(argv: string[]): number {
   const cli = parseCliArgs(argv);
   if (cli.rules.length === 0) {
     console.log(
-      'Usage: node scripts/rename.js "SOURCE=>TARGET" [...] [options]\n\n' +
+      'Usage: node scripts/rename.ts "SOURCE=>TARGET" [...] [options]\n\n' +
         "Options:\n" +
         "  --root <dir>      Directory to scan (default: .)\n" +
         "  --apply           Actually rename (default: dry-run)\n" +
         "  --regex           Treat rules as regex substitutions\n" +
         "  --no-gitignore    Do not skip git-ignored paths\n\n" +
         "Examples:\n" +
-        '  node scripts/rename.js "foo=>bar" --apply\n' +
-        '  node scripts/rename.js "old_name=>new_name" --root ./src --apply',
+        '  node scripts/rename.ts "foo=>bar" --apply\n' +
+        '  node scripts/rename.ts "old_name=>new_name" --root ./src --apply',
     );
     return 1;
   }
@@ -261,3 +281,4 @@ export {
   parseCliArgs,
   main,
 };
+export type { RenameRule, CompiledRule, RenamePlan, RenameOptions, CliArgs };

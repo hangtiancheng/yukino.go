@@ -1,15 +1,24 @@
-// @ts-check
-"use strict";
-
-
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+interface LineParts {
+  code: string;
+  comment: string;
+}
 
-function splitComment(line) {
+interface GoModInfo {
+  modulePath: string;
+  directDeps: string[];
+}
+
+interface WorkspaceModule extends GoModInfo {
+  dir: string;
+}
+
+function splitComment(line: string): LineParts {
   const idx = line.indexOf("//");
   if (idx === -1) {
     return { code: line, comment: "" };
@@ -17,7 +26,7 @@ function splitComment(line) {
   return { code: line.slice(0, idx), comment: line.slice(idx + 2) };
 }
 
-function tokenize(code) {
+function tokenize(code: string): string[] {
   return code
     .trim()
     .split(/\s+/)
@@ -25,9 +34,9 @@ function tokenize(code) {
     .map((t) => t.replace(/^["`]|["`]$/g, ""));
 }
 
-function parseGoWork(goWorkPath) {
+function parseGoWork(goWorkPath: string): string[] {
   const content = fs.readFileSync(goWorkPath, "utf-8");
-  const dirs = [];
+  const dirs: string[] = [];
   let inUseBlock = false;
 
   for (const rawLine of content.split("\n")) {
@@ -62,11 +71,11 @@ function parseGoWork(goWorkPath) {
   return dirs;
 }
 
-function parseGoMod(goModPath) {
+function parseGoMod(goModPath: string): GoModInfo {
   const content = fs.readFileSync(goModPath, "utf-8");
-  let modulePath = null;
-  let currentBlock = null;
-  const directDeps = new Set();
+  let modulePath: string | null = null;
+  let currentBlock: string | null = null;
+  const directDeps = new Set<string>();
 
   for (const rawLine of content.split("\n")) {
     const { code, comment } = splitComment(rawLine);
@@ -87,16 +96,18 @@ function parseGoMod(goModPath) {
       continue;
     }
 
-    const blockOpen = trimmed.match(/^(module|go|require|replace|exclude|retract|toolchain|tool)\s*\($/);
+    const blockOpen = trimmed.match(
+      /^(module|go|require|replace|exclude|retract|toolchain|tool)\s*\($/,
+    );
     if (blockOpen) {
-      const directive = (blockOpen)[1];
+      const directive = blockOpen[1];
       currentBlock = directive === "module" ? null : directive;
       continue;
     }
 
     const inline = trimmed.match(/^(\w+)\s+(.+)$/);
     if (!inline) continue;
-    const [, directive, rest] = (inline);
+    const [, directive, rest] = inline;
     const tokens = tokenize(rest);
     if (directive === "module" && tokens.length > 0) {
       modulePath = tokens[0];
@@ -115,14 +126,14 @@ function parseGoMod(goModPath) {
   };
 }
 
-function collectModules(rootDir) {
+function collectModules(rootDir: string): WorkspaceModule[] {
   const goWorkPath = path.join(rootDir, "go.work");
   if (!fs.existsSync(goWorkPath)) {
     throw new Error(`go.work not found at ${goWorkPath}`);
   }
   const dirs = parseGoWork(goWorkPath);
 
-  const modules = [];
+  const modules: WorkspaceModule[] = [];
   for (const dir of dirs) {
     const goModPath = path.join(rootDir, dir, "go.mod");
     if (!fs.existsSync(goModPath)) {
@@ -139,17 +150,17 @@ function collectModules(rootDir) {
   return modules;
 }
 
-function printReport(modules) {
+function printReport(modules: WorkspaceModule[]): void {
   const workspacePaths = new Set(modules.map((m) => m.modulePath));
-  const externalUsage = new Map();
-  const workspaceUsage = new Map();
+  const externalUsage = new Map<string, number>();
+  const workspaceUsage = new Map<string, number>();
 
   console.log("=== go.work direct dependency report ===");
   console.log(`modules: ${modules.length}\n`);
 
   for (const mod of modules) {
-    const external = [];
-    const internal = [];
+    const external: string[] = [];
+    const internal: string[] = [];
     for (const dep of mod.directDeps) {
       if (workspacePaths.has(dep)) {
         internal.push(dep);
@@ -190,7 +201,7 @@ function printReport(modules) {
   }
 }
 
-function main(rootDir) {
+function main(rootDir?: string): void {
   const root = rootDir ?? ROOT_DIR;
   const modules = collectModules(root);
   printReport(modules);
@@ -204,3 +215,4 @@ if (
 }
 
 export { main, collectModules, parseGoMod, parseGoWork, splitComment, tokenize };
+export type { LineParts, GoModInfo, WorkspaceModule };

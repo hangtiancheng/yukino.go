@@ -192,7 +192,7 @@ yukino.go/
 │   ├── chat/            # IM server                   (client: packages/yukino-chat)
 │   └── chatbot/         # RPC chatbot gateway
 ├── packages/            # TypeScript clients (yukino-chat)
-└── scripts/             # repo tooling (tag.js: module release tags, rename.js)
+└── scripts/             # repo tooling (tag.ts: module release tags, rename.ts)
 ```
 
 Each module is a standalone Go module with its own `go.mod`, tests, and README. The workspace (`go.work`) wires them together for local development via `replace` directives.
@@ -233,7 +233,7 @@ cd libs/yukino_skiplist && go test ./...
 
 ## Versioning
 
-Modules are released independently with per-module git tags (`libs/yukino_http/v0.0.1`, `libs/yukino_rpc/v0.0.1`, ...). `node scripts/tag.js` reads the version from `package.json` and tags every library module in one shot; individual modules can be pinned with `node scripts/tag.js --cache=v0.1.0 --rpc=v0.2.0`.
+Modules are released independently with per-module git tags (`libs/yukino_http/v0.0.1`, `libs/yukino_rpc/v0.0.1`, ...). `node scripts/tag.ts` reads the version from `package.json` and tags every library module in one shot; individual modules can be pinned with `node scripts/tag.ts --cache=v0.1.0 --rpc=v0.2.0`.
 
 ## License
 
