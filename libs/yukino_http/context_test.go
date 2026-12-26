@@ -79,3 +79,20 @@ func TestPostFormDoesNotReadQuery(t *testing.T) {
 		t.Fatalf("unexpected form value %q", got)
 	}
 }
+
+func TestBindJSONRequiresOneDocument(t *testing.T) {
+	for _, body := range []string{"{} {}", "{} garbage", "{} ]", "{}\n\t"} {
+		ctx := newContext(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		var out map[string]any
+		if err := ctx.BindJSON(&out); (err == nil) != (body == "{}\n\t") {
+			t.Errorf("BindJSON(%q): %v", body, err)
+		}
+	}
+}
+
+func TestDisabledHeartbeats(t *testing.T) {
+	for _, stop := range []func(){new(WSConn).Heartbeat(-1), new(SSEWriter).Heartbeat(0)} {
+		stop()
+		stop()
+	}
+}

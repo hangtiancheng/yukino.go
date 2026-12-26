@@ -52,3 +52,9 @@ The LSM journal persists local audit records. Raft runs a single-member local le
 One durable execution row can be claimed once. Completion cannot be guaranteed after a process crash or an uncertain external response. An operator-requested new run is a new execution. Restoring a database backup that omits execution history can also omit idempotency history; retain that history with the source data.
 
 MySQL cluster deployment uses a primary and GTID replica, with explicit operator-controlled promotion. Redis Sentinel handles Redis primary promotion; pending/queued SQL rows recover lost coordination data. The supplied deployment does not implement multi-primary MySQL writes or automatic MySQL promotion.
+
+## Browser and API boundary
+
+The client sends bearer credentials from tab-scoped session storage. The production proxy routes API traffic to Go and serves the application shell for browser routes. Use the [operations guide](operations.md) for public endpoints and proxy limits.
+
+Execution filters and detail refreshes discard late results when a newer request has started. Below the medium Tailwind breakpoint, task and execution rows use a two-column grid with inline field labels. The same controls and records serve desktop and mobile views.

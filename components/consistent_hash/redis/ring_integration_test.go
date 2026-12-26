@@ -44,6 +44,7 @@ func startRedisServer(t *testing.T) *Client {
 	})
 
 	client := NewClient("tcp", fmt.Sprintf("127.0.0.1:%d", port), "")
+	t.Cleanup(func() { _ = client.Close() })
 	ctx := context.Background()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {

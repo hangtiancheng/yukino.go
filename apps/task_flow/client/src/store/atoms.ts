@@ -57,17 +57,33 @@ export function apiErrorMessage(err: unknown): string {
   return String(err);
 }
 
-export async function refreshOverview(): Promise<void> {
-  store.set(overviewAtom, await api.overview());
+// Each resource tracks its own latest request. Ignore stale errors too.
+function latestRefresh<T>(load: () => Promise<T>, publish: (value: T) => void) {
+  let version = 0;
+  return async (): Promise<void> => {
+    const current = ++version;
+    try {
+      const value = await load();
+      if (current === version) publish(value);
+    } catch (error) {
+      if (current === version) throw error;
+    }
+  };
 }
 
-export async function refreshScheduled(): Promise<void> {
-  store.set(scheduledTasksAtom, await api.listScheduled());
-}
-
-export async function refreshCondition(): Promise<void> {
-  store.set(conditionTasksAtom, await api.listCondition());
-}
+export const refreshOverview = latestRefresh(api.overview, (value) =>
+  store.set(overviewAtom, value),
+);
+export const refreshScheduled = latestRefresh(api.listScheduled, (value) =>
+  store.set(scheduledTasksAtom, value),
+);
+export const refreshCondition = latestRefresh(api.listCondition, (value) =>
+  store.set(conditionTasksAtom, value),
+);
+export const refreshRecords = latestRefresh(
+  () => api.listRecords(1, 50),
+  (value) => store.set(recordsAtom, value),
+);
 
 export async function refreshExecutions(
   override?: Partial<ExecutionFilter>,
@@ -86,10 +102,6 @@ export async function refreshExecutions(
   } catch (error) {
     if (store.get(execFilterAtom) === filter) throw error;
   }
-}
-
-export async function refreshRecords(): Promise<void> {
-  store.set(recordsAtom, await api.listRecords(1, 50));
 }
 
 export const busyAtom = atom(false);

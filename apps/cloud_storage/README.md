@@ -20,7 +20,11 @@ web framework and
 RPC framework, used for the HTTP surface and the remote log-backup transport
 respectively.
 
----
+## Local development
+
+Use separate storage and backup directories for each deployment. Run `make run-backup` before `make run-server` when remote logging is enabled. Start `make run-agent` last. `make clean` removes binaries and preserves uploaded files, logs and metadata.
+
+[Workspace commands](../../README.md#development)
 
 ## Layout
 
@@ -48,7 +52,7 @@ respectively.
 ```bash
 go build ./...
 go test ./...
-make build        # produces ./bin/yukino-*
+make build        # produces bin/storaged, bin/storage-agent and bin/logbackupd
 ```
 
 ---

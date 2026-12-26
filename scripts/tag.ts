@@ -1,132 +1,212 @@
-import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseGoMod, parseGoWork } from "./go-deps.ts";
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+const USAGE = [
+  "Usage: pnpm run tag <module-path> [--dry-run [--local]]",
+  "Example: pnpm run tag libs/yukino_http --dry-run",
+  "Use --dry-run --local to preview local tags without contacting origin.",
+].join("\n");
+const VERSION = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
-const MODULES = {
-  cache: "libs/yukino_cache",
-  http: "libs/yukino_http",
-  log: "libs/yukino_log",
-  orm: "libs/yukino_orm",
-  rpc: "libs/yukino_rpc",
-  skiplist: "libs/yukino_skiplist",
-};
-
-type ModuleKey = keyof typeof MODULES;
-type ModuleVersions = Partial<Record<ModuleKey, string>>;
-
-function isModuleKey(key: string): key is ModuleKey {
-  return key in MODULES;
+export function isValidVersion(version: string): boolean {
+  return VERSION.test(version);
 }
 
-function run(command: string[]): void {
-  console.log(`> ${command.join(" ")}`);
-  const result = spawnSync(command[0], command.slice(1), { stdio: "inherit" });
-  if (result.status !== 0) {
-    throw new Error(
-      `Command failed: ${command.join(" ")} (exit ${result.status ?? "?"})`,
-    );
+export function parseArgs(args: string[]) {
+  let dryRun = false;
+  let localOnly = false;
+  let moduleDir: string | undefined;
+  // Some package managers pass their argument separator through to Node.
+  for (const arg of args[0] === "--" ? args.slice(1) : args) {
+    if (arg === "--dry-run" && !dryRun) {
+      dryRun = true;
+    } else if (arg === "--local" && !localOnly) {
+      localOnly = true;
+    } else if (
+      moduleDir === undefined &&
+      /^(?:\.\/)?(?:[\w-]+\/)+[\w-]+\/?$/.test(arg)
+    ) {
+      moduleDir = arg.replace(/^\.\//, "").replace(/\/$/, "");
+    } else {
+      throw new Error(`Unexpected argument ${JSON.stringify(arg)}.\n${USAGE}`);
+    }
   }
+  if (!moduleDir) throw new Error(`A module path is required.\n${USAGE}`);
+  if (localOnly && !dryRun) {
+    throw new Error(`--local requires --dry-run.\n${USAGE}`);
+  }
+  return { moduleDir, dryRun, localOnly };
 }
 
-function normalizeVersion(ver: string): string {
-  return ver.startsWith("v") ? ver : `v${ver}`;
+// Only direct, stable releases of this exact module contribute to its version.
+export function nextRelease(moduleDir: string, tags: Iterable<string>) {
+  const prefix = moduleDir + "/";
+  let latest: string | undefined;
+  let major = 0n,
+    minor = 0n,
+    patch = 0n;
+  for (const tag of tags) {
+    if (!tag.startsWith(prefix)) continue;
+    const version = tag.slice(prefix.length);
+    if (!isValidVersion(version)) continue;
+    const [x, y, z] = version.slice(1).split(".").map(BigInt);
+    if (
+      latest &&
+      (x < major || (x === major && (y < minor || (y === minor && z <= patch))))
+    )
+      continue;
+    latest = tag;
+    [major, minor, patch] = [x, y, z];
+  }
+  return { latest, tag: `${prefix}v${major}.${minor}.${patch + 1n}` };
 }
 
-function isValidVersion(ver: string): boolean {
-  return /^v\d+\.\d+\.\d+/.test(ver);
+function git(args: string[]): string {
+  const result = spawnSync("git", args, {
+    cwd: ROOT_DIR,
+    encoding: "utf8",
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) {
+    const reason =
+      result.error?.message ||
+      result.stderr?.trim() ||
+      result.signal ||
+      `exit ${result.status}`;
+    const hint =
+      args[0] === "push" ? " Check the remote tag before retrying." : "";
+    // Git may include the configured remote URL in its diagnostics.
+    const safeReason = reason.replace(
+      /(https?:\/\/)[^\s/]+@/gi,
+      "$1[redacted]@",
+    );
+    throw new Error(`git ${args[0]} failed: ${safeReason}${hint}`);
+  }
+  return result.stdout.trimEnd();
 }
 
-function readPackageVersion(): string {
-  const pkgPath = path.join(ROOT_DIR, "package.json");
-  const pkg: { version?: unknown } = JSON.parse(
-    fs.readFileSync(pkgPath, "utf-8"),
+function releaseCommit(moduleDir: string): string {
+  const dirs = parseGoWork(path.join(ROOT_DIR, "go.work")).map((dir) =>
+    dir.replace(/^\.\//, ""),
   );
-  const ver = pkg.version;
-  if (typeof ver !== "string" || ver.length === 0) {
-    throw new Error("package.json does not contain a version field");
-  }
-  return normalizeVersion(ver);
-}
-
-function main(versions?: ModuleVersions): void {
-  let resolved: ModuleVersions;
-
-  if (!versions || Object.keys(versions).length === 0) {
-    const ver = readPackageVersion();
-    console.log(`No modules specified, using package.json version: ${ver}\n`);
-    resolved = Object.fromEntries(
-      Object.keys(MODULES).map((k): [string, string] => [k, ver]),
+  if (!dirs.includes(moduleDir)) {
+    throw new Error(
+      `Unknown workspace module "${moduleDir}". Choose one of: ${dirs.join(", ")}`,
     );
-  } else {
-    resolved = versions;
   }
-
-  const tagged: string[] = [];
-
-  for (const [key, mod] of Object.entries(MODULES)) {
-    if (!isModuleKey(key)) continue;
-    const raw = resolved[key];
-    if (!raw) continue;
-    const ver = normalizeVersion(raw);
-    if (!isValidVersion(ver)) {
-      throw new Error(
-        `invalid version for ${key}: "${raw}" (expected [v]X.Y.Z)`,
-      );
-    }
-    const tag = `${mod}/${ver}`;
-    run(["git", "tag", tag]);
-    run(["git", "push", "origin", tag]);
-    tagged.push(tag);
+  const modFile = `${moduleDir}/go.mod`;
+  const { modulePath } = parseGoMod(path.join(ROOT_DIR, modFile));
+  if (!modulePath.endsWith("/" + moduleDir)) {
+    throw new Error(
+      `${modFile} declares "${modulePath}", which does not match "${moduleDir}".`,
+    );
   }
-
-  if (tagged.length === 0) {
-    console.log("No modules specified.");
-  } else {
-    console.log(`\nTagged and pushed: ${tagged.join(", ")}`);
+  const commit = git(["rev-parse", "--verify", "HEAD^{commit}"]);
+  // Do not release a module that only exists in the working tree.
+  git(["ls-files", "--error-unmatch", "--", "go.work", modFile]);
+  if (git(["diff", "--name-only", commit, "--", "go.work", modFile])) {
+    throw new Error(`Commit changes to go.work and ${modFile} before tagging.`);
   }
+  return commit;
 }
 
-function parseArgs(argv: string[]): ModuleVersions {
-  const args = argv.slice(2);
-  if (args.length === 0) {
-    return {};
+function remoteTags(moduleDir: string): string[] {
+  // A separate push URL can point at a different repository than the fetch URL.
+  const urls = git(["remote", "get-url", "--push", "--all", "origin"]).split(
+    "\n",
+  );
+  if (urls.length !== 1 || !urls[0])
+    throw new Error("Expected one push URL for origin.");
+  const prefix = "refs/tags/";
+  const output = git([
+    "ls-remote",
+    "--refs",
+    "--tags",
+    "--",
+    urls[0],
+    `${prefix}${moduleDir}/v*`,
+  ]);
+  if (!output) return [];
+  return output.split("\n").map((line) => {
+    const [oid, ref] = line.split("\t");
+    if (
+      !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(oid) ||
+      !ref?.startsWith(prefix)
+    ) {
+      throw new Error("Unexpected tag listing from origin.");
+    }
+    return ref.slice(prefix.length);
+  });
+}
+
+export function main(args: string[]) {
+  if (args.length === 1 && ["-h", "--help"].includes(args[0])) {
+    console.log(USAGE);
+    return;
+  }
+  const { moduleDir, dryRun, localOnly } = parseArgs(args);
+  const commit = releaseCommit(moduleDir);
+  const tags = git([
+    "for-each-ref",
+    "--format=%(refname:strip=2)",
+    `refs/tags/${moduleDir}/v*`,
+  ]).split("\n");
+  if (localOnly) {
+    console.log("Local preview only. The next version may differ on origin.");
+  } else {
+    try {
+      for (const tag of remoteTags(moduleDir)) tags.push(tag);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `${reason}\nNo tag was published. For a local preview, run pnpm run tag ${moduleDir} --dry-run --local`,
+      );
+    }
+  }
+  const { latest, tag } = nextRelease(moduleDir, tags);
+  console.log(`Latest: ${latest ?? "none"}\nNext: ${tag}\nCommit: ${commit}`);
+  if (dryRun) {
+    console.log("Dry run. No tags were created or pushed.");
+    return;
   }
 
-  const versions: ModuleVersions = {};
-  for (const arg of args) {
-    const m = arg.match(/^--(\w+)=(.+)$/);
-    if (!m) {
-      console.error(`invalid argument: ${arg}`);
-      process.exit(1);
-    }
-    const [, key, ver] = m;
-    if (!isModuleKey(key)) {
-      console.error(
-        `unknown module: ${key} (expected: ${Object.keys(MODULES).join(", ")})`,
-      );
-      process.exit(1);
-    }
-    versions[key] = ver;
+  // Push the exact commit we checked. Never overwrite a tag or push other tags.
+  const ref = `refs/tags/${tag}`;
+  const result = git([
+    "push",
+    "--porcelain",
+    "--no-follow-tags",
+    "origin",
+    `${commit}:${ref}`,
+  ]);
+  if (
+    !result
+      .split("\n")
+      .some((line) => line.startsWith("*\t") && line.includes(`:${ref}\t`))
+  ) {
+    throw new Error(
+      `Could not confirm creation of ${tag}. Check origin before retrying.`,
+    );
   }
-  return versions;
+  console.log(`Published: ${tag}`);
 }
 
 if (
   process.argv[1] &&
   fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
 ) {
-  main(parseArgs(process.argv));
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }
-
-export {
-  main,
-  parseArgs,
-  normalizeVersion,
-  isValidVersion,
-  readPackageVersion,
-  MODULES,
-};
-export type { ModuleKey, ModuleVersions };

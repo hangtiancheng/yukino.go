@@ -43,7 +43,7 @@ function applyLiteral(name: string, rules: RenameRule[]): string {
   let newName = name;
   for (const [source, target] of rules) {
     if (!source) continue;
-    newName = newName.replaceAll(source, target);
+    newName = newName.replaceAll(source, () => target);
   }
   return newName;
 }
@@ -83,58 +83,43 @@ function gitIgnored(root: string, candidates: string[]): Set<string> {
     },
   );
 
-  if (result.status !== 0 && result.status !== 1) return new Set<string>();
+  if (result.status !== 0 && result.status !== 1) {
+    throw (
+      result.error ??
+      new Error(result.stderr.toString() || "git check-ignore failed")
+    );
+  }
   const output = (result.stdout ?? Buffer.alloc(0)).toString();
   const ignored = new Set(output.split("\x00").filter(Boolean));
   return ignored;
 }
 
-function isUnder(p: string, ancestors: string[]): boolean {
-  return ancestors.some((a) => p === a || p.startsWith(a + path.sep));
-}
-
 function collectPaths(root: string, respectGitignore: boolean): string[] {
-  const allPaths = walkRecursive(root);
-
-  if (respectGitignore && isGitRepo(root)) {
-    const ignored = gitIgnored(root, allPaths);
-    for (const p of allPaths) {
-      if (path.basename(p) === ".git" && fs.statSync(p).isDirectory()) {
-        ignored.add(p);
-      }
-    }
-    const ignoredDirs = [...ignored].filter((p) => {
-      try {
-        return fs.statSync(p).isDirectory();
-      } catch {
-        return false;
-      }
-    });
-    const kept = allPaths.filter(
-      (p) => !ignored.has(p) && !isUnder(p, ignoredDirs),
-    );
-    return kept.sort((a, b) => b.length - a.length);
-  }
-
-  const kept = allPaths.filter((p) => {
-    const relative = path.relative(root, p);
-    const parts = relative.split(path.sep);
-    return !parts.some((part) => FALLBACK_IGNORED_DIRS.has(part));
-  });
-  return kept.sort((a, b) => b.length - a.length);
-}
-
-function walkRecursive(dir: string): string[] {
-  const results: string[] = [];
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-    results.push(fullPath);
-    if (entry.isDirectory()) {
-      results.push(...walkRecursive(fullPath));
+  const useGit = respectGitignore && isGitRepo(root);
+  const paths: string[] = [];
+  function walk(dir: string): void {
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.name !== ".git" &&
+          (useGit || !FALLBACK_IGNORED_DIRS.has(entry.name)),
+      );
+    const ignored = useGit
+      ? gitIgnored(
+          root,
+          entries.map((entry) => path.join(dir, entry.name)),
+        )
+      : new Set<string>();
+    for (const entry of entries) {
+      const file = path.join(dir, entry.name);
+      if (ignored.has(file)) continue;
+      if (entry.isDirectory()) walk(file);
+      paths.push(file);
     }
   }
-  return results;
+  walk(root);
+  return paths;
 }
 
 function buildPlans(
@@ -152,8 +137,22 @@ function buildPlans(
     const newName = regex
       ? applyRegex(baseName, compiled)
       : applyLiteral(baseName, rules);
-    if (newName === baseName || !newName) continue;
+    if (newName === baseName) continue;
+    if (
+      !newName ||
+      newName === "." ||
+      newName === ".." ||
+      newName === ".git" ||
+      /[\\/\0]/.test(newName)
+    ) {
+      throw new Error(`invalid destination name: ${newName}`);
+    }
     plans.push({ src, dst: path.join(path.dirname(src), newName) });
+  }
+  const destinations = new Set<string>();
+  for (const { dst } of plans) {
+    if (destinations.has(dst)) throw new Error(`duplicate destination: ${dst}`);
+    destinations.add(dst);
   }
   return plans;
 }
@@ -165,7 +164,7 @@ function execute(
   let succeeded = 0;
   let skipped = 0;
   for (const plan of plans) {
-    if (fs.existsSync(plan.dst)) {
+    if (fs.lstatSync(plan.dst, { throwIfNoEntry: false })) {
       console.error(`[SKIP] target exists: ${plan.src} -> ${plan.dst}`);
       skipped++;
       continue;
@@ -197,7 +196,10 @@ function parseCliRules(raw: string[]): RenameRule[] {
     if (!item.includes("=>")) {
       throw new Error(`invalid rule (expected SOURCE=>TARGET): '${item}'`);
     }
-    const [source, target] = item.split("=>", 2);
+    const idx = item.indexOf("=>");
+    if (!idx) throw new Error("empty source");
+    const source = item.slice(0, idx);
+    const target = item.slice(idx + 2);
     rules.push([source, target]);
   }
   return rules;
@@ -216,7 +218,9 @@ function parseCliArgs(argv: string[]): CliArgs {
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--root") {
-      result.root = args[++i] ?? ".";
+      if (!args[i + 1] || args[i + 1].startsWith("--"))
+        throw new Error("--root requires a directory");
+      result.root = args[++i];
     } else if (args[i] === "--apply") {
       result.apply = true;
     } else if (args[i] === "--regex") {
@@ -225,6 +229,8 @@ function parseCliArgs(argv: string[]): CliArgs {
       result.noGitignore = true;
     } else if (!args[i].startsWith("--")) {
       ruleArgs.push(args[i]);
+    } else {
+      throw new Error(`unknown option: ${args[i]}`);
     }
   }
 
@@ -257,7 +263,7 @@ function main(argv: string[]): number {
   console.log(
     `\nDone. renamed=${renamed}, skipped=${skipped}, dry_run=${!cli.apply}`,
   );
-  return 0;
+  return skipped ? 1 : 0;
 }
 
 if (
@@ -272,7 +278,6 @@ export {
   applyRegex,
   isGitRepo,
   gitIgnored,
-  isUnder,
   collectPaths,
   buildPlans,
   execute,

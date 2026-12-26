@@ -3,6 +3,7 @@ import { Link } from "@yukino.js/lit-jsx/community";
 import { AtomElement } from "@/components/base";
 import { Icon } from "@/components/icon";
 import {
+  MobileLabel,
   PageHeader,
   StatusBadge,
   TaskTypeBadge,
@@ -77,6 +78,7 @@ export class ExecutionsPage extends AtomElement {
           subtitle="History of every task run and its report"
           actions={
             <button
+              type="button"
               class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="executions-refresh"
               yukino-sentry-msg="Refresh executions"
@@ -128,8 +130,8 @@ export class ExecutionsPage extends AtomElement {
 
         <div class="card bg-base-100 ring-1 ring-base-300/60">
           <div class="overflow-x-auto">
-            <table class="table">
-              <thead>
+            <table class="table max-md:block">
+              <thead class="max-md:sr-only">
                 <tr class="text-xs text-base-content/60 uppercase">
                   <th>ID</th>
                   <th>Task</th>
@@ -141,11 +143,14 @@ export class ExecutionsPage extends AtomElement {
                   <th></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody class="max-md:block">
                 {page.items.map((exec) => (
-                  <tr class="hover">
-                    <td class="font-mono text-xs">#{exec.id}</td>
+                  <tr class="hover max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:[&_.btn]:min-h-10 max-md:[&>td]:min-w-0 max-md:[&>td]:p-0 max-md:[&>td]:wrap-anywhere max-md:[&>td:last-child]:col-span-2 max-md:[&>td:nth-child(2)]:col-span-2">
+                    <td class="font-mono text-xs">
+                      <MobileLabel label="ID" />#{exec.id}
+                    </td>
                     <td class="min-w-45">
+                      <MobileLabel label="Task" />
                       <div class="max-w-60 truncate font-medium">
                         {exec.task_name}
                       </div>
@@ -157,18 +162,23 @@ export class ExecutionsPage extends AtomElement {
                       </div>
                     </td>
                     <td>
+                      <MobileLabel label="Type" />
                       <TaskTypeBadge type={exec.task_type} />
                     </td>
                     <td>
+                      <MobileLabel label="Status" />
                       <StatusBadge status={exec.status} />
                     </td>
                     <td class="text-xs text-base-content/70">
+                      <MobileLabel label="Fire Time" />
                       {formatTime(exec.fire_at)}
                     </td>
                     <td class="text-xs text-base-content/70">
+                      <MobileLabel label="Duration" />
                       {formatDuration(exec.started_at, exec.finished_at)}
                     </td>
                     <td class="text-xs text-base-content/70">
+                      <MobileLabel label="Tools/Tokens" />
                       {exec.tool_calls} calls /{" "}
                       {(
                         exec.tokens_prompt + exec.tokens_output
@@ -204,6 +214,7 @@ export class ExecutionsPage extends AtomElement {
 
           <div class="flex items-center justify-between border-t border-base-300 px-4 py-2.5">
             <button
+              type="button"
               class="btn rounded-full btn-ghost btn-xs"
               disabled={filter.page <= 1}
               yukino-sentry-ev="executions-prev-page"
@@ -217,6 +228,7 @@ export class ExecutionsPage extends AtomElement {
               {filter.page} / {totalPages}
             </span>
             <button
+              type="button"
               class="btn rounded-full btn-ghost btn-xs"
               disabled={filter.page >= totalPages}
               yukino-sentry-ev="executions-next-page"

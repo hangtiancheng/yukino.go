@@ -7,6 +7,12 @@ listed below.
 
 The package requires Go 1.26 or later. It uses only the standard library.
 
+## Local development
+
+Use the same codec, separator and comparator for writing and restoring snapshots. Test restoration in a separate list before replacing a live instance. Run `go test -race ./...` for concurrent access and persistence tests.
+
+[Workspace commands](../../README.md#development)
+
 ## Install
 
 ```bash

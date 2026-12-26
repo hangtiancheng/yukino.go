@@ -40,3 +40,22 @@ func TestLargeBodyRejected(t *testing.T) {
 		t.Fatalf("body limit returned %d", response.Code)
 	}
 }
+
+func TestTelemetryUnknownLengthLimit(t *testing.T) {
+	app := yukino.New()
+	app.Use(BodyLimitMiddleware())
+	app.Post("/", new(Service).handleTelemetryLog)
+	for _, size := range []int{1 << 20, 1<<20 + 1} {
+		req := httptest.NewRequest("POST", "/", strings.NewReader("{}"+strings.Repeat(" ", size-2)))
+		req.ContentLength = -1
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		want := 200
+		if size > 1<<20 {
+			want = 413
+		}
+		if rec.Code != want {
+			t.Fatalf("size %d returned %d", size, rec.Code)
+		}
+	}
+}

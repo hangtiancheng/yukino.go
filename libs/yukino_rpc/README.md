@@ -4,6 +4,12 @@ A lightweight RPC framework written in Go. Its public API is modeled after [grpc
 
 Module path: `github.com/hangtiancheng/yukino.go/libs/yukino_rpc`
 
+## Local development
+
+Run `go test -race ./...` for the loopback and in-memory transport suites. Packets allow a 64 KiB JSON header, 17 MiB on the wire for the body and 16 MiB after decompression. Split larger operations into smaller application messages. Keep the registry alive until its clients have closed. Cancel abandoned streams to free the shared reader when a stream buffer fills.
+
+[Workspace commands](../../README.md#development)
+
 ## Features
 
 - grpc-go-aligned API surface: `NewServer` / `Register` / `Serve` / `GracefulStop` on the server side, `Dial` / `Invoke` / `NewStream` / `Close` on the client side, keeping migration cost low.
@@ -23,7 +29,7 @@ Module path: `github.com/hangtiancheng/yukino.go/libs/yukino_rpc`
 go get github.com/hangtiancheng/yukino.go/libs/yukino_rpc
 ```
 
-Requires Go 1.21 or later. Registry mode additionally requires an accessible etcd v3 cluster.
+Requires Go 1.26 or later. Registry mode additionally requires an accessible etcd v3 cluster.
 
 ## Quick Start
 
@@ -315,7 +321,7 @@ The transport layer sits directly above raw TCP and provides several abstraction
 - `TCPConnection`: wraps a `net.Conn` with a buffered reader and a `PacketBuffer` that accumulates partial reads, scans for the magic number, and extracts complete frames. Write operations are serialized with a mutex to prevent interleaving.
 - `TCPClient`: manages a single TCP connection and exposes asynchronous request/response semantics. Each outgoing message is assigned a unique sequence number. A background `readLoop` goroutine continuously reads frames from the connection and dispatches them to the correct `Future` (for unary calls) or `ClientStreamConn` (for streaming calls) based on the `RequestID`.
 - `Future`: a promise-style primitive used for asynchronous unary calls. Supports blocking wait, context-aware wait with cancellation, timeout-based wait, completion callbacks via `OnComplete`, and direct deserialization into a reply struct via `GetResult` / `GetResultWithContext`.
-- `ClientStreamConn`: a context-aware channel-based abstraction for client-side stream consumption. Data frames are pushed into a buffered channel (capacity 64) and consumed via `Recv`. End-of-stream and error signals are delivered through the same channel, guarded by `sync.Once` to prevent duplicate termination. Supports context cancellation for early stream teardown.
+- `ClientStreamConn`: a context-aware channel-based abstraction for client-side stream consumption. Data frames are pushed into a buffered channel (capacity 64) and consumed via `Recv`. End-of-stream and error signals use a separate terminal channel, guarded by `sync.Once` to prevent duplicate termination. Supports context cancellation for early stream teardown.
 - `ConnectionPool`: maintains a bounded set of `TCPClient` instances for a given address. Connections are lazily created up to `maxActive`. Closed connections are detected and evicted on `Acquire`, with a round-robin index for selection among live connections.
 
 ### Server Internals

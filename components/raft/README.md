@@ -16,6 +16,12 @@ A from-scratch Go implementation of the Raft consensus algorithm (leader electio
 > [!WARNING]
 > This is a **demo / teaching implementation**. The transport is stubbed out (messages are produced but not actually shipped between processes) and the default storage is in-memory. Do not use it for real data.
 
+## Local development
+
+Run `go test -race ./...` before changing election or replication logic. The HTTP demo accepts PUT and POST with bodies up to 1 MiB. Node IDs must be positive decimal integers. Query parameters are excluded from keys. A successful response confirms handoff to the local proxy. Consensus may still be pending. The [Raft KV application](../../apps/raft_kv/README.md) has a separate implementation and test suite. Run both when comparing behavior.
+
+[Workspace commands](../../README.md#development)
+
 ## Architecture
 
 ```text

@@ -14,6 +14,7 @@ func Test_Producer(t *testing.T) {
 	defer client.Close()
 	producer := redis_mq.NewProducer(client, redis_mq.WithMsgQueueLen(10))
 	ctx := context.Background()
+	defer client.Del(ctx, topic)
 	msgID, err := producer.SendMsg(ctx, topic, "test_kk", "test_vv")
 	if err != nil {
 		t.Error(err)

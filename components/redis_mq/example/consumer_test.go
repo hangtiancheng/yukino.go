@@ -2,6 +2,8 @@ package example
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -9,13 +11,13 @@ import (
 	"github.com/hangtiancheng/yukino.go/components/redis_mq/redis"
 )
 
-const (
+var (
 	network       = "tcp"
-	address       = "please fill in redis address"
-	password      = "please fill in redis password"
-	topic         = "please fill in topic name"
-	consumerGroup = "please fill in consumer group name"
-	consumerID    = "please fill in consumer name"
+	address       = os.Getenv("REDIS_TEST_ADDR")
+	password      = os.Getenv("REDIS_TEST_PASSWORD")
+	topic         = fmt.Sprintf("mq:example:%d", os.Getpid())
+	consumerGroup = "workers"
+	consumerID    = "worker"
 )
 
 type DemoDeadLetterMailbox struct {
@@ -35,8 +37,8 @@ func (d *DemoDeadLetterMailbox) Deliver(ctx context.Context, msg *redis.MsgEntit
 
 func skipWithoutRedis(t *testing.T) {
 	t.Helper()
-	if address == "please fill in redis address" {
-		t.Skip("redis address not configured, fill in the placeholders to run the integration tests")
+	if address == "" {
+		t.Skip("set REDIS_TEST_ADDR to run this test")
 	}
 }
 
@@ -45,8 +47,14 @@ func Test_Consumer(t *testing.T) {
 	client := redis.NewClient(network, address, password)
 	defer client.Close()
 
+	topic := topic + ":consumer"
+	defer client.Del(context.Background(), topic)
+	received := make(chan string, 1)
 	callbackFunc := func(ctx context.Context, msg *redis.MsgEntity) error {
-		t.Logf("receive msg, msg id: %s, msg key: %s, msg val: %s", msg.MsgID, msg.Key, msg.Val)
+		select {
+		case received <- msg.MsgID:
+		default:
+		}
 		return nil
 	}
 
@@ -64,5 +72,16 @@ func Test_Consumer(t *testing.T) {
 	}
 	defer consumer.Stop()
 
-	<-time.After(10 * time.Second)
+	id, err := client.XADD(t.Context(), topic, 10, "key", "value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-received:
+		if got != id {
+			t.Fatalf("received %q, want %q", got, id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("delivery timed out")
+	}
 }

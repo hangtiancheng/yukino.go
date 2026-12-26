@@ -41,3 +41,9 @@ come from `go.mod` and the repository workspace.
 Run `CGO_ENABLED=0 go test ./...`, `go test -race ./...` and `go vet ./...`
 from `libs/yukino_orm`. Use `:memory:` for isolated tests and paths under
 `t.TempDir()` for file persistence and concurrent connection tests.
+
+The [regression suite](../../../libs/yukino_orm/yukino_orm_test.go) covers
+batch atomicity, cursor lifetime, nullable values, file sequences and
+transaction isolation. For changes to SQL generation, check the bound
+arguments as well as the result rows. Run `make deps-check` at the workspace
+root to catch missing module checksums outside workspace mode.

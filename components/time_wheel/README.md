@@ -11,7 +11,11 @@ Two scheduling primitives in one module: a classic in-process **timing wheel** f
 
 </div>
 
----
+## Local development
+
+Call `Stop` from the owning goroutine after producers have stopped. It waits for running callbacks, so calling it inside a callback would wait for itself. Set `REDIS_TEST_ADDR` to exercise the delayed queue with `go test -count=1 ./...`.
+
+[Workspace commands](../../README.md#development)
 
 ## Why a timing wheel?
 
@@ -39,9 +43,9 @@ Tasks that wrap past the end of the wheel carry a `cycle` counter and only fire 
 
 ### `RedisDelayQueue` — distributed
 
-- **Minute-sharded Redis zsets** — tasks land in `yukino_time_wheel_task_{minute}` scored by their execution-time unix seconds. Old shards age out naturally.
-- **Lua-atomic add / remove / pop** — adding clears any delete marker, removing sets one, and popping returns due tasks _and_ removes them in a single script, so multiple delay queue instances do not double-fire.
-- **Delete markers with TTL** — cancelled tasks are recorded in a companion set that expires after 120s, which bounds memory while covering clock skew.
+- **Shared schedule**. One sorted set holds JSON tasks scored by fractional Unix seconds. A hash maps each key to the latest serialized task. Both use the Redis Cluster hash tag `{wheel}`.
+- **Replacement and cancellation**. Lua removes the previous member before scheduling a replacement. Cancellation removes the indexed member by key.
+- **Claim and dispatch**. Each tick examines up to 1,000 due entries and atomically claims those matching the index. The callback runs after removal. A crash after claim can lose delivery, so keep a durable source of work and reconcile missing callbacks.
 - **HTTP callback execution** — each due task is a `RedisDelayTask` describing an HTTP request; tasks run concurrently with panic isolation.
 
 ## Install
@@ -90,7 +94,7 @@ err = delayQueue.RemoveTask(ctx, "order-42-timeout", time.Now().Add(30*time.Minu
 ```
 
 > [!IMPORTANT]
-> `RemoveTask` on `RedisDelayQueue` needs the **same `executeAt`** used in `AddTask`, because the delete marker lives in the minute shard for that instant. Store the scheduled time alongside the task key.
+> Cancellation is keyed by task ID. The time argument is ignored. A delayed cancellation can remove a newer schedule with the same ID.
 
 ## API
 
@@ -109,14 +113,14 @@ err = delayQueue.RemoveTask(ctx, "order-42-timeout", time.Now().Add(30*time.Minu
 | ---------------------------------------- | ------------------------------------------ |
 | `NewRedisDelayQueue(redisClient, httpClient)` | Build and start the delay queue.            |
 | `AddTask(ctx, key, task, executeAt)`     | Validate and enqueue a callback task.      |
-| `RemoveTask(ctx, key, executeAt)`        | Mark the task deleted in its minute shard. |
+| `RemoveTask(ctx, key, executeAt)`        | Remove the current schedule by key. |
 | `Stop()`                                 | Stop the delay queue.                      |
 
 `RedisDelayTask` fields: `Key`, `CallbackURL`, `Method` (`GET`/`POST` only), `Req`, `Header`.
 
 ### Lua scripts
 
-The `LuaAddTasks`, `LuaDeleteTask`, and `LuaZrangeTasks` constants encode the atomic operations. `LuaZrangeTasks` is the important one: it reads the delete set, pops due tasks, and removes them from the zset in one round trip — the property that makes the delay queue safe to run on multiple instances.
+See [the Lua scripts](time_wheel_lua.go) for the exact ordering of index checks and removals. A claimed task cannot be cancelled by deleting its schedule.
 
 ## Testing
 
@@ -124,7 +128,7 @@ The `LuaAddTasks`, `LuaDeleteTask`, and `LuaZrangeTasks` constants encode the at
 go test ./...
 ```
 
-The local-wheel test runs without dependencies. `Test_RedisDelayQueue` needs a reachable Redis and a callback endpoint — fill in the constants in `time_wheel_test.go`.
+The local wheel runs without dependencies. Set `REDIS_TEST_ADDR` for the claim script test. Set `WHEEL_TEST_REDIS_ADDR` for the end-to-end HTTP callback test. Use an isolated Redis instance because the worker claims due tasks from the shared wheel. The HTTP helper caps decoded JSON responses at 1 MiB.
 
 ## Layout
 

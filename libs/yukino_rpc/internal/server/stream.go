@@ -47,6 +47,9 @@ func (s *serverStream) end() error {
 }
 
 func (s *serverStream) sendError(errMsg string) error {
+	if len(errMsg) > 8192 {
+		errMsg = "RPC error message too long"
+	}
 	resp := &protocol.Message{
 		Header: &protocol.Header{
 			RequestID:   s.requestID,

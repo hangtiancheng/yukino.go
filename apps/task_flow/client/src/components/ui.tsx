@@ -145,3 +145,14 @@ export function relativeTime(iso: string | null | undefined): string {
   const plural = rounded === 1 ? unit : `${unit}s`;
   return diff >= 0 ? `${rounded} ${plural} ago` : `in ${rounded} ${plural}`;
 }
+
+export function MobileLabel({ label }: { label: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      class="mb-1 block text-[11px] font-medium text-base-content/60 md:hidden"
+    >
+      {label}
+    </span>
+  );
+}

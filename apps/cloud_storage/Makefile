@@ -30,5 +30,3 @@ run-backup: build
 
 clean:
 	rm -rf $(BIN)
-	rm -rf ./deep_storage ./low_storage ./logfile ./temp
-	rm -f ./storage.data ./storage.dat

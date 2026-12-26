@@ -14,11 +14,11 @@ import (
 
 func TestFnvHasher(t *testing.T) {
 	hasher := NewFnvHasher()
-	if hasher.Encrypt("abc") != hasher.Encrypt("abc") {
-		t.Fatal("Encrypt must be deterministic")
-	}
-	if score := hasher.Encrypt("abc"); score < 0 || score >= math.MaxInt32 {
-		t.Fatalf("Encrypt out of range: %d", score)
+	// FNV-1a 32-bit vectors reduced modulo MaxInt32, including the high bit.
+	for key, want := range map[string]int32{"": 18652614, "abc": 440920331, "hello": 1335831723} {
+		if got := hasher.Encrypt(key); got != want {
+			t.Errorf("Encrypt(%q) = %d, want %d", key, got, want)
+		}
 	}
 }
 

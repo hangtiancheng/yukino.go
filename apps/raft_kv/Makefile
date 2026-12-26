@@ -29,4 +29,4 @@ cluster: build
 	$(BIN_DIR)/kvserver -n 3 -f test.conf -datadir ./data
 
 clean:
-	rm -rf $(BIN_DIR) data test.conf raftstatePersist*.txt snapshotPersist*.txt
+	rm -rf $(BIN_DIR)

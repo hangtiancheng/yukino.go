@@ -303,6 +303,9 @@ func (ws *WSConn) SetWriteDeadline(t time.Time) error {
 }
 
 func (ws *WSConn) Heartbeat(interval time.Duration) func() {
+	if interval <= 0 {
+		return func() {}
+	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
 

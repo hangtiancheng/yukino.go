@@ -1,3 +1,12 @@
-.PHONY: cover
+.PHONY: test race vet cover clean
+test:
+	go test ./...
+race:
+	go test -race ./...
+vet:
+	go vet ./...
 cover:
-	go test -v -coverprofile="codecov.report" -covermode=atomic
+	go test -coverprofile=codecov.report -covermode=atomic ./...
+	go tool cover -func=codecov.report
+clean:
+	rm -f codecov.report

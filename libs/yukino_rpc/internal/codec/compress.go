@@ -8,6 +8,10 @@ import (
 	"sync"
 )
 
+const MaxBodySize = 16 << 20
+
+var ErrBodyTooLarge = errors.New("RPC body exceeds 16 MiB")
+
 type CompressionType byte
 
 const (
@@ -42,7 +46,18 @@ func (g *GzipCompressor) decompress(data []byte) ([]byte, error) {
 	}
 	defer r.Close()
 
-	return io.ReadAll(r)
+	return readBody(r, MaxBodySize)
+}
+
+func readBody(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, ErrBodyTooLarge
+	}
+	return data, nil
 }
 
 var (

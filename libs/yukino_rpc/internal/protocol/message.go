@@ -3,7 +3,6 @@ package protocol
 import (
 	"encoding/binary"
 	"fmt"
-	"math"
 
 	"github.com/hangtiancheng/yukino.go/libs/yukino_rpc/internal/codec"
 )
@@ -15,11 +14,16 @@ type Message struct {
 	Body   []byte
 }
 
-// PacketSize checks both wire fields and the platform slice size before
-// narrowing any offsets. Two uint32 lengths may sum to more than 4 GiB.
+const (
+	maxHeaderSize = 64 << 10
+	// Allow framing overhead for incompressible gzip payloads.
+	maxWireBodySize = codec.MaxBodySize + (1 << 20)
+)
+
+// PacketSize validates the prefix before the transport buffers the payload.
 func PacketSize(headerLen, bodyLen uint64) (int, error) {
-	if headerLen > math.MaxUint32 || bodyLen > math.MaxUint32 || 10+headerLen+bodyLen > math.MaxInt {
-		return 0, fmt.Errorf("packet too large")
+	if headerLen > maxHeaderSize || bodyLen > maxWireBodySize {
+		return 0, fmt.Errorf("RPC packet too large")
 	}
 	return int(10 + headerLen + bodyLen), nil
 }
@@ -29,6 +33,9 @@ func Encode(msg *Message) ([]byte, error) {
 		return nil, fmt.Errorf("header is nil")
 	}
 
+	if len(msg.Body) > codec.MaxBodySize {
+		return nil, codec.ErrBodyTooLarge
+	}
 	bodyBytes := msg.Body
 
 	if msg.Header.Compression != codec.CompressionNone {
@@ -125,6 +132,9 @@ func Decode(data []byte) (*Message, error) {
 		}
 	}
 
+	if len(bodyBytes) > codec.MaxBodySize {
+		return nil, codec.ErrBodyTooLarge
+	}
 	return &Message{
 		Header: &header,
 		Body:   bodyBytes,

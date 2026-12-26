@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"math/rand"
+	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,17 +15,16 @@ import (
 	"github.com/hangtiancheng/yukino.go/components/cache_aside/redis"
 )
 
-const (
-	redisAddress  = "please fill in redis address"
-	redisPassword = "please fill in redis password"
-
-	mysqlDSN = "please fill in mysql dsn"
+var (
+	redisAddress  = os.Getenv("CACHE_ASIDE_REDIS_ADDR")
+	redisPassword = os.Getenv("CACHE_ASIDE_REDIS_PASSWORD")
+	mysqlDSN      = os.Getenv("CACHE_ASIDE_MYSQL_DSN")
 )
 
 func requireInfra(t *testing.T) {
 	t.Helper()
-	if strings.Contains(redisAddress, "please fill in") || strings.Contains(mysqlDSN, "please fill in") {
-		t.Skip("redis/mysql endpoints not configured; fill in redisAddress/mysqlDSN to run this integration test")
+	if redisAddress == "" || mysqlDSN == "" {
+		t.Skip("set CACHE_ASIDE_REDIS_ADDR and CACHE_ASIDE_MYSQL_DSN")
 	}
 }
 

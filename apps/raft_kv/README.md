@@ -3,15 +3,16 @@
 A distributed, linearizable key-value store built on the Raft consensus
 algorithm, written in idiomatic Go.
 
-raft_kv is a port of the Cpp project to Go. The control flow of the original is preserved so the two
-implementations can be read side by side, while C++ threads and the bundled
-fiber library become goroutines, the custom mprpc framework becomes
-[yukino_rpc](https://github.com/hangtiancheng/yukino.go/tree/main/libs/yukino_rpc),
-boost serialization becomes `encoding/gob`, and the skip-list storage engine
-becomes a mutex-guarded Go map. Several real defects of the C++ original —
-including a persistence layer that destroyed the very state it was supposed
-to protect — are fixed here; see
-[Defects fixed from the C++ original](#defects-fixed-from-the-c-original).
+The Go port uses goroutines for background work, [yukino_rpc](../../libs/yukino_rpc/README.md)
+for peer and client connections, and `encoding/gob` for persistent state.
+A mutex protects the in-memory key-value map. See the [request path](#request-path)
+for how the server commits and deduplicates operations.
+
+## Local development
+
+Run `make cluster` from this directory. Keep the cluster configuration together with its data directory across restarts. `make clean` only removes binaries. Use a fresh data directory for an independent cluster. Closing a Clerk interrupts retry delays and queued writes with `clerk.ErrClosed`. A write that already reached the leader may still commit.
+
+[Workspace commands](../../README.md#development)
 
 ## Features
 
@@ -191,7 +192,7 @@ deadlines, mirroring the original ticker design. Shutdown flows through a
 ### RPC transport
 
 Inter-node and client traffic both run over
-[yukino_rpc](https://github.com/hangtiancheng/yukino.go/tree/main/libs/yukino_rpc)
+[yukino_rpc](../../libs/yukino_rpc/README.md)
 with its default JSON codec. Connections are lazy, which removes the
 fixed `sleep(6)` bring-up barrier the C++ original needed: nodes may
 start in any order and Raft's own retries bridge the gap. Two services

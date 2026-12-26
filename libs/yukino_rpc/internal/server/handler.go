@@ -84,10 +84,15 @@ func (h *Handler) Process(conn *transport.TCPConnection, msg *protocol.Message, 
 		Body: body,
 	}
 
-	_ = conn.Write(resp)
+	if err := conn.Write(resp); err != nil {
+		h.writeError(conn, msg.Header.RequestID, err.Error())
+	}
 }
 
 func (h *Handler) writeError(conn *transport.TCPConnection, requestID uint64, errMsg string) {
+	if len(errMsg) > 8192 {
+		errMsg = "RPC error message too long"
+	}
 	resp := &protocol.Message{
 		Header: &protocol.Header{
 			RequestID:   requestID,

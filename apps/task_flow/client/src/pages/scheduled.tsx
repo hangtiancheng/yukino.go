@@ -1,7 +1,7 @@
 import { customElement, state } from "@yukino.js/lit-jsx";
 import { AtomElement } from "@/components/base";
 import { Icon } from "@/components/icon";
-import { PageHeader, formatTime } from "@/components/ui";
+import { MobileLabel, PageHeader, formatTime } from "@/components/ui";
 import { api, type ScheduledTaskHint } from "@/api/client";
 import {
   apiErrorMessage,
@@ -38,6 +38,7 @@ const emptyForm: FormState = {
 export class ScheduledPage extends AtomElement {
   @state() private form: FormState | null = null;
   @state() private busy = false;
+  @state() private running = new Set<number>();
 
   protected override setupWatches(): void {
     this.watch(scheduledTasksAtom);
@@ -130,12 +131,18 @@ export class ScheduledPage extends AtomElement {
   }
 
   private async trigger(task: ScheduledTaskHint) {
+    if (this.running.has(task.id)) return;
+    this.running = new Set(this.running).add(task.id);
     try {
       const resp = await api.triggerScheduled(task.id);
       showToast("success", `Execution #${resp.execution_id} queued`);
       refreshOverview().catch(() => undefined);
     } catch (err) {
       showToast("error", apiErrorMessage(err));
+    } finally {
+      const remaining = new Set(this.running);
+      remaining.delete(task.id);
+      this.running = remaining;
     }
   }
 
@@ -156,6 +163,7 @@ export class ScheduledPage extends AtomElement {
                 {form.id === null ? "New task" : `Edit task #${form.id}`}
               </h3>
               <button
+                type="button"
                 aria-label="Close task editor"
                 class="btn btn-circle rounded-full btn-ghost btn-sm"
                 onClick={() => this.closeForm()}
@@ -231,15 +239,14 @@ export class ScheduledPage extends AtomElement {
                 <span class="text-xs">Prompt</span>
               </div>
               <textarea
+                value={form.prompt}
                 class="textarea min-h-36 w-full text-sm"
                 onInput={(e: Event) =>
                   this.patch({
                     prompt: (e.target as HTMLTextAreaElement).value,
                   })
                 }
-              >
-                {form.prompt}
-              </textarea>
+              />
             </label>
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -273,6 +280,7 @@ export class ScheduledPage extends AtomElement {
 
             <div class="mt-2 card-actions justify-end">
               <button
+                type="button"
                 class="btn rounded-full btn-ghost btn-sm"
                 yukino-sentry-ev="scheduled-form-cancel"
                 yukino-sentry-msg="Cancel scheduled task form"
@@ -281,6 +289,7 @@ export class ScheduledPage extends AtomElement {
                 Cancel
               </button>
               <button
+                type="button"
                 class={`btn rounded-full btn-primary btn-sm ${this.busy ? "loading" : ""}`}
                 yukino-sentry-ev="scheduled-form-submit"
                 yukino-sentry-msg={
@@ -311,6 +320,7 @@ export class ScheduledPage extends AtomElement {
           subtitle="Tasks that fire on a cron schedule and produce a report"
           actions={
             <button
+              type="button"
               class="btn gap-1 rounded-full btn-primary btn-sm"
               yukino-sentry-ev="scheduled-create-open"
               yukino-sentry-msg="Open new scheduled task form"
@@ -324,8 +334,8 @@ export class ScheduledPage extends AtomElement {
 
         <div class="card bg-base-100 ring-1 ring-base-300/60">
           <div class="overflow-x-auto">
-            <table class="table">
-              <thead>
+            <table class="table max-md:block">
+              <thead class="max-md:sr-only">
                 <tr class="text-xs text-base-content/60 uppercase">
                   <th>ID</th>
                   <th>Task</th>
@@ -336,17 +346,21 @@ export class ScheduledPage extends AtomElement {
                   <th class="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody class="max-md:block">
                 {tasks.map((task) => (
-                  <tr class="hover align-top">
-                    <td class="font-mono text-xs">#{task.id}</td>
+                  <tr class="hover align-top max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:[&_.btn]:min-h-10 max-md:[&>td]:min-w-0 max-md:[&>td]:p-0 max-md:[&>td]:wrap-anywhere max-md:[&>td:last-child]:col-span-2 max-md:[&>td:nth-child(2)]:col-span-2">
+                    <td class="font-mono text-xs">
+                      <MobileLabel label="ID" />#{task.id}
+                    </td>
                     <td class="min-w-50">
-                      <div class="font-medium">{task.name}</div>
+                      <MobileLabel label="Task" />
+                      <div class="font-medium wrap-anywhere">{task.name}</div>
                       <div class="mt-0.5 max-w-70 truncate text-xs text-base-content/50">
                         {task.description || ""}
                       </div>
                     </td>
                     <td>
+                      <MobileLabel label="Cron" />
                       <code class="rounded bg-base-200 px-1.5 py-0.5 text-xs">
                         {task.cron_expr}
                       </code>
@@ -355,14 +369,17 @@ export class ScheduledPage extends AtomElement {
                       </div>
                     </td>
                     <td class="text-xs text-base-content/70">
+                      <MobileLabel label="Next fire" />
                       {task.next_fire_hint
                         ? formatTime(task.next_fire_hint)
                         : "-"}
                     </td>
                     <td class="text-xs text-base-content/70">
+                      <MobileLabel label="Last fire" />
                       {task.last_fire_at ? formatTime(task.last_fire_at) : "-"}
                     </td>
                     <td>
+                      <MobileLabel label="Enabled" />
                       <input
                         aria-label={`Enable ${task.name}`}
                         type="checkbox"
@@ -378,7 +395,9 @@ export class ScheduledPage extends AtomElement {
                     <td>
                       <div class="flex justify-end gap-1">
                         <button
+                          type="button"
                           class="btn gap-1 rounded-full btn-primary btn-xs"
+                          disabled={this.running.has(task.id)}
                           yukino-sentry-ev="scheduled-run"
                           yukino-sentry-msg={task.name}
                           yukino-sentry-task-id={String(task.id)}
@@ -388,6 +407,7 @@ export class ScheduledPage extends AtomElement {
                           Run Now
                         </button>
                         <button
+                          type="button"
                           class="btn rounded-full btn-ghost btn-xs"
                           yukino-sentry-ev="scheduled-edit-open"
                           yukino-sentry-msg={task.name}
@@ -397,6 +417,7 @@ export class ScheduledPage extends AtomElement {
                           Edit
                         </button>
                         <button
+                          type="button"
                           aria-label={`Delete ${task.name}`}
                           class="btn rounded-full btn-ghost text-error btn-xs"
                           yukino-sentry-ev="scheduled-delete"

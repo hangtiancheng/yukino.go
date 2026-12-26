@@ -6,7 +6,7 @@ import (
 )
 
 func Test_Node_Get(t *testing.T) {
-	conf, err := NewConfig("./lsm")
+	conf, err := NewConfig(t.TempDir())
 	if err != nil {
 		t.Error(err)
 		return
@@ -41,6 +41,9 @@ func Test_Node_Get(t *testing.T) {
 	}
 
 	size, blockToFilter, index := sstWriter.Finish()
+	if err := sstWriter.Err(); err != nil {
+		t.Fatal(err)
+	}
 	sstReader, err := NewSSTReader("test_node_get.sst", conf)
 	if err != nil {
 		t.Error(err)

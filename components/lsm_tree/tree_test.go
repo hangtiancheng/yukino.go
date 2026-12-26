@@ -95,36 +95,15 @@ func Test_LSM(t *testing.T) {
 }
 
 func Test_Tree_getSortedSSTEntries(t *testing.T) {
-	if err := os.Mkdir("test", os.ModePerm); err != nil {
-		t.Error(err)
-		return
-	}
-	defer func() {
-		if err := os.Remove("./test"); err != nil {
-			t.Error(err)
-		}
-	}()
-
+	dir := t.TempDir()
 	files := []string{"1_1.sst", "1_2.ab", "10_0.sst", "2_3.sst", "1_5.sst", "10_10.sst", "10_5.sst"}
 	for _, file := range files {
-		fd, err := os.Create(path.Join("test", file))
-		if err != nil {
-			t.Error(err)
-			return
+		if err := os.WriteFile(path.Join(dir, file), nil, 0600); err != nil {
+			t.Fatal(err)
 		}
-		defer func() {
-			fd.Close()
-			if err = os.Remove(path.Join("test", file)); err != nil {
-				t.Error(err)
-			}
-		}()
 	}
 
-	tree := Tree{
-		conf: &Config{
-			Dir: "./test",
-		},
-	}
+	tree := Tree{conf: &Config{Dir: dir}}
 
 	expectEntries := []string{
 		"1_1.sst", "1_5.sst", "2_3.sst", "10_0.sst", "10_5.sst", "10_10.sst",

@@ -1,7 +1,7 @@
 import { customElement, state } from "@yukino.js/lit-jsx";
 import { AtomElement } from "@/components/base";
 import { Icon } from "@/components/icon";
-import { PageHeader } from "@/components/ui";
+import { MobileLabel, PageHeader } from "@/components/ui";
 import { api, type ConditionTask } from "@/api/client";
 import {
   apiErrorMessage,
@@ -36,6 +36,7 @@ const emptyForm: FormState = {
 export class ConditionsPage extends AtomElement {
   @state() private form: FormState | null = null;
   @state() private busy = false;
+  @state() private running = new Set<number>();
   @state() private testRecordId = "";
 
   protected override setupWatches(): void {
@@ -100,10 +101,19 @@ export class ConditionsPage extends AtomElement {
   }
 
   private async testRun(task: ConditionTask) {
+    if (this.running.has(task.id)) return;
+    this.running = new Set(this.running).add(task.id);
     try {
       const recordId = this.testRecordId
         ? Number(this.testRecordId)
         : undefined;
+      if (
+        recordId !== undefined &&
+        (!Number.isSafeInteger(recordId) || recordId < 1)
+      ) {
+        showToast("error", "Enter a positive record ID or leave it empty");
+        return;
+      }
       const resp = await api.testCondition(task.id, recordId);
       showToast(
         "success",
@@ -112,6 +122,10 @@ export class ConditionsPage extends AtomElement {
       refreshOverview().catch(() => undefined);
     } catch (err) {
       showToast("error", apiErrorMessage(err));
+    } finally {
+      const remaining = new Set(this.running);
+      remaining.delete(task.id);
+      this.running = remaining;
     }
   }
 
@@ -132,6 +146,7 @@ export class ConditionsPage extends AtomElement {
                 {form.id === null ? "New task" : `Edit task #${form.id}`}
               </h3>
               <button
+                type="button"
                 aria-label="Close task editor"
                 class="btn btn-circle rounded-full btn-ghost btn-sm"
                 onClick={() => (this.form = null)}
@@ -189,15 +204,14 @@ export class ConditionsPage extends AtomElement {
                 <span class="text-xs">Prompt</span>
               </div>
               <textarea
+                value={form.prompt}
                 class="textarea min-h-36 w-full text-sm"
                 onInput={(e: Event) =>
                   this.patch({
                     prompt: (e.target as HTMLTextAreaElement).value,
                   })
                 }
-              >
-                {form.prompt}
-              </textarea>
+              />
             </label>
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -230,6 +244,7 @@ export class ConditionsPage extends AtomElement {
 
             <div class="mt-2 card-actions justify-end">
               <button
+                type="button"
                 class="btn rounded-full btn-ghost btn-sm"
                 yukino-sentry-ev="conditions-form-cancel"
                 yukino-sentry-msg="Cancel condition task form"
@@ -238,6 +253,7 @@ export class ConditionsPage extends AtomElement {
                 Cancel
               </button>
               <button
+                type="button"
                 class={`btn rounded-full btn-primary btn-sm ${this.busy ? "loading" : ""}`}
                 yukino-sentry-ev="conditions-form-submit"
                 yukino-sentry-msg={
@@ -268,6 +284,7 @@ export class ConditionsPage extends AtomElement {
           subtitle="Tasks triggered by inserts into a watched table"
           actions={
             <button
+              type="button"
               class="btn gap-1 rounded-full btn-primary btn-sm"
               yukino-sentry-ev="conditions-create-open"
               yukino-sentry-msg="Open new condition task form"
@@ -281,8 +298,8 @@ export class ConditionsPage extends AtomElement {
 
         <div class="card bg-base-100 ring-1 ring-base-300/60">
           <div class="overflow-x-auto">
-            <table class="table">
-              <thead>
+            <table class="table max-md:block">
+              <thead class="max-md:sr-only">
                 <tr class="text-xs text-base-content/60 uppercase">
                   <th>ID</th>
                   <th>Task</th>
@@ -291,17 +308,21 @@ export class ConditionsPage extends AtomElement {
                   <th class="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody class="max-md:block">
                 {tasks.map((task) => (
-                  <tr class="hover align-top">
-                    <td class="font-mono text-xs">#{task.id}</td>
+                  <tr class="hover align-top max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4 max-md:[&_.btn]:min-h-10 max-md:[&>td]:min-w-0 max-md:[&>td]:p-0 max-md:[&>td]:wrap-anywhere max-md:[&>td:last-child]:col-span-2 max-md:[&>td:nth-child(2)]:col-span-2">
+                    <td class="font-mono text-xs">
+                      <MobileLabel label="ID" />#{task.id}
+                    </td>
                     <td class="min-w-55">
-                      <div class="font-medium">{task.name}</div>
+                      <MobileLabel label="Task" />
+                      <div class="font-medium wrap-anywhere">{task.name}</div>
                       <div class="mt-0.5 max-w-[320px] truncate text-xs text-base-content/50">
                         {task.description || ""}
                       </div>
                     </td>
                     <td>
+                      <MobileLabel label="Event" />
                       <span class="badge gap-1 badge-outline badge-sm badge-secondary">
                         <Icon name="database" class="h-3 w-3" />
                         {task.event_type}
@@ -311,6 +332,7 @@ export class ConditionsPage extends AtomElement {
                       </div>
                     </td>
                     <td>
+                      <MobileLabel label="Enabled" />
                       <input
                         aria-label={`Enable ${task.name}`}
                         type="checkbox"
@@ -329,6 +351,8 @@ export class ConditionsPage extends AtomElement {
                           <input
                             class="input-bordered input w-20 input-xs"
                             placeholder="Record ID"
+                            aria-label="Record ID"
+                            inputMode="numeric"
                             value={this.testRecordId}
                             onInput={(e: Event) =>
                               (this.testRecordId = (
@@ -337,8 +361,10 @@ export class ConditionsPage extends AtomElement {
                             }
                           />
                           <button
+                            type="button"
                             class="btn gap-1 rounded-full btn-accent btn-xs"
                             title="Run one audit against the given record (or the latest one)"
+                            disabled={this.running.has(task.id)}
                             yukino-sentry-ev="conditions-test-run"
                             yukino-sentry-msg={task.name}
                             yukino-sentry-task-id={String(task.id)}
@@ -349,6 +375,7 @@ export class ConditionsPage extends AtomElement {
                           </button>
                         </div>
                         <button
+                          type="button"
                           class="btn rounded-full btn-ghost btn-xs"
                           yukino-sentry-ev="conditions-edit-open"
                           yukino-sentry-msg={task.name}
@@ -368,6 +395,7 @@ export class ConditionsPage extends AtomElement {
                           Edit
                         </button>
                         <button
+                          type="button"
                           aria-label={`Delete ${task.name}`}
                           class="btn rounded-full btn-ghost text-error btn-xs"
                           yukino-sentry-ev="conditions-delete"

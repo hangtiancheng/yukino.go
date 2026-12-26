@@ -6,7 +6,11 @@ Module path: `github.com/hangtiancheng/yukino.go/libs/yukino_cache`
 
 Source directory: `libs/yukino_cache/`
 
----
+## Local development
+
+Keep the dashboard on a trusted network. The dashboard checks that browser Origin matches the request scheme and host. Native clients may omit Origin. Restrict access separately. The delete command changes live group state. Use short TTLs when peer copies can become stale and close each group before reusing its name. A group does not own the peer picker.
+
+[Workspace commands](../../README.md#development)
 
 ## Features
 
@@ -32,7 +36,7 @@ go get github.com/hangtiancheng/yukino.go/libs/yukino_cache
 
 Dependencies:
 
-- Go 1.21+ (recommended: the version declared in `go.mod`, currently `go 1.26.0`)
+- Go 1.26+
 - gRPC: `google.golang.org/grpc`
 - etcd client: `go.etcd.io/etcd/client/v3` (required for distributed mode; standalone mode does not require etcd)
 - yukino_http: `github.com/hangtiancheng/yukino.go/libs/yukino_http` (required only when using the dashboard feature)

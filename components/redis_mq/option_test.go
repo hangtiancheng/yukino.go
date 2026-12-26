@@ -81,7 +81,7 @@ func TestRepairConsumerKeepsExplicitValues(t *testing.T) {
 
 func TestDeadLetterLoggerDeliver(t *testing.T) {
 	mb := NewDeadLetterLogger()
-	if err := mb.Deliver(nil, &redis.MsgEntity{MsgID: "1-1"}); err != nil {
+	if err := mb.Deliver(t.Context(), &redis.MsgEntity{MsgID: "1-1"}); err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
 }

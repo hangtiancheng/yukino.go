@@ -7,7 +7,7 @@ import (
 )
 
 func Test_SSTReader(t *testing.T) {
-	conf, err := NewConfig("./lsm", WithSSTDataBlockSize(16))
+	conf, err := NewConfig(t.TempDir(), WithSSTDataBlockSize(16))
 	if err != nil {
 		t.Error(err)
 		return
@@ -43,6 +43,9 @@ func Test_SSTReader(t *testing.T) {
 	}
 
 	_, expectBlockToFilter, expectIndex := sstWriter.Finish()
+	if err := sstWriter.Err(); err != nil {
+		t.Fatal(err)
+	}
 
 	sstReader, err := NewSSTReader("test_write_read.sst", conf)
 	if err != nil {

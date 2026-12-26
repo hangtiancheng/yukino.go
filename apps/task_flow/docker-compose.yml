@@ -91,8 +91,11 @@ services:
 
   client:
     build:
-      context: ./client
-      dockerfile: Dockerfile
+      context: ../../
+      additional_contexts:
+        litjsx: ../../../yukino.js/packages/lit-jsx
+        sentrysdk: ../../../yukino-sentry/sentry
+      dockerfile: apps/task_flow/client/Dockerfile
     image: task-flow/client:latest
     restart: unless-stopped
     ports:

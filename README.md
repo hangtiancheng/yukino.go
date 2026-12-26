@@ -2,9 +2,7 @@
 
 # Yukino.go
 
-**A family of elegant, production-oriented Go infrastructure libraries.**
-
-Six independent modules — HTTP framework, SQLite ORM, distributed cache, RPC framework, concurrent logging, and a persistent skip list — each inspired by a best-in-class design, each usable on its own.
+Six Go libraries, eight distributed components and four applications share a [Go workspace](go.work). Task Flow also includes a TypeScript client.
 
 [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -24,7 +22,7 @@ Six independent modules — HTTP framework, SQLite ORM, distributed cache, RPC f
 | [`yukino_log`](./libs/yukino_log)     | Logging library   | C++ async logging backend                          | Synchronous front end, double-buffered file backend, level filtering, size- and day-based rotation                            |
 | [`yukino_skiplist`](./libs/yukino_skiplist) | Ordered map | C++ skip list                                  | Generic concurrent skip list, ordered iteration, snapshots, dump/load persistence                                            |
 
-The modules are independently versioned and importable. The only cross-module dependency is optional: `yukino_cache`'s real-time dashboard is served through `yukino_http`.
+The libraries use separate module paths. The cache imports the HTTP library for its optional dashboard.
 
 ---
 
@@ -170,71 +168,74 @@ Full documentation: [`libs/yukino_rpc/README.md`](./libs/yukino_rpc/README.md)
 
 ---
 
-## Repository Layout
+## Applications
 
-```
-yukino.go/
-├── go.work              # Go workspace spanning all modules
-├── libs/                # published infrastructure libraries
-│   ├── yukino_http/     # HTTP framework        github.com/hangtiancheng/yukino.go/libs/yukino_http
-│   ├── yukino_orm/      # SQLite ORM            github.com/hangtiancheng/yukino.go/libs/yukino_orm
-│   ├── yukino_cache/    # Distributed cache     github.com/hangtiancheng/yukino.go/libs/yukino_cache
-│   ├── yukino_rpc/      # RPC framework         github.com/hangtiancheng/yukino.go/libs/yukino_rpc
-│   ├── yukino_log/      # Async logging          github.com/hangtiancheng/yukino.go/libs/yukino_log
-│   └── yukino_skiplist/ # Concurrent skip list   github.com/hangtiancheng/yukino.go/libs/yukino_skiplist
-├── components/          # hand-written distributed components (time_wheel, redis_lock,
-│                        #   redis_mq, consistent_hash, cache_aside, lsm_tree, raft, tcc)
-├── apps/                # deployable servers, cmd/ + internal/ layout
-│   ├── task_flow/       # enterprise conditional & scheduled task platform (server/ + client/)
-│   ├── scheduled_task/  # distributed cron / scheduled task service
-│   ├── cloud_storage/   # cloud storage service and log backup daemon
-│   ├── raft_kv/         # linearizable Raft key-value store
-│   ├── chat/            # IM server                   (client: packages/yukino-chat)
-│   └── chatbot/         # RPC chatbot gateway
-├── packages/            # TypeScript clients (yukino-chat)
-└── scripts/             # repo tooling (tag.ts: module release tags, rename.ts)
-```
+| Guide | Entry point |
+| --- | --- |
+| [Cloud storage](apps/cloud_storage/README.md) | File server, upload agent and log backup daemon |
+| [Raft KV](apps/raft_kv/README.md) | Local cluster and command-line client |
+| [Scheduled task](apps/scheduled_task/README.md) | MySQL and Redis scheduler with HTTP callbacks |
+| [Task Flow](apps/task_flow/README.md) | Conditional and scheduled AI tasks, reports and browser dashboard |
 
-Each module is a standalone Go module with its own `go.mod`, tests, and README. The workspace (`go.work`) wires them together for local development via `replace` directives.
+## Components
+
+| Area | Guides |
+| --- | --- |
+| Storage and routing | [Cache aside](components/cache_aside/README.md), [consistent hashing](components/consistent_hash/README.md), [LSM tree](components/lsm_tree/README.md) |
+| Coordination | [Raft](components/raft/README.md), [Redis leases](components/redis_lock/README.md), [TCC](components/tcc/README.md) |
+| Delivery | [Redis Streams queue](components/redis_mq/README.md), [time wheel](components/time_wheel/README.md) |
 
 ## Development
 
-Prerequisites and recommended tooling:
+Use Go 1.26 or later and GNU Make. Run commands from this directory. There is no root go.mod. The [Makefile](Makefile) reads the workspace module list, so new entries in go.work participate automatically.
 
-```bash
-git config --global core.fileMode false
-go env -w GOPROXY=https://goproxy.cn,direct
-go install github.com/air-verse/air@latest
+| Command | pnpm alias | Scope |
+| --- | --- | --- |
+| `make deps-check` | `pnpm deps:check` | Resolve each module and its tests independently with GOWORK disabled |
+| `make test-go` | `pnpm test:go` | Go tests in all modules |
+| `make race` | `pnpm test:race` | Go race detector, requires CGO and a matching C compiler |
+| `make vet` | `pnpm vet` | Go vet |
+| `make cover` | `pnpm cover` | Combined profile in coverage/go.out |
+| `make build-go` | `pnpm build:go` | Compile all Go packages |
+| `make fmt-check` | `pnpm format:check` | Check formatting without writing files |
+| `make lint` | `pnpm lint` | golangci-lint v2 and Biome for the client |
+| `make test` | `pnpm test` | Go tests and Node tooling tests |
+| `make fmt` | `pnpm fmt` | Format Go, tooling and client sources |
+| `make check` | `pnpm check` | Formatting check, client lint, vet, tests and production builds |
+| `make build` | `pnpm build` | Compile Go packages and build the Task Flow client |
+| `make preview` | `pnpm preview` | Serve the built client locally |
+| `make dev` | `pnpm dev` | Task Flow development server |
+| `make test-ui` | `pnpm test:ui` | Playwright with mocked APIs |
+| `make test-live` | `pnpm test:live` | Playwright against a disposable Task Flow backend |
+| `make e2e` | `pnpm test:e2e` | Playwright with a running Task Flow backend |
+| `make clean` | `pnpm clean` | Local binaries, client build and Go coverage profile. Keeps runtime data. |
 
-# golangci-lint
-brew install golangci-lint          # macOS
-choco install golangci-lint         # Windows (Chocolatey)
-scoop install main/golangci-lint    # Windows (Scoop)
+For one module, use `go test ./components/raft/...` or change into that module and run `go test ./...`. Redis-backed ring tests start temporary instances when redis-server is on PATH. Tests requiring external databases are opt-in. Use disposable instances and the environment variables documented in each guide.
+
+Node scripts use Node 24 or newer. For client builds, install pnpm 12.10.1 and build the two [local client dependencies](apps/task_flow/README.md) before running `pnpm install --frozen-lockfile`. Run `pnpm typecheck` for the client alone. The pre-commit hook formats staged Go and client files.
+
+## Repository tools
+
+- `pnpm deps:go` reports direct dependencies, separating workspace modules from external imports.
+- `pnpm rename "old=>new" --root ./scripts` previews basename changes. Add `--apply` to rename. Existing targets are skipped with nonzero exit status. Rules run in order and directory children are processed first.
+
+### Publish a module tag
+
+Commit the changes you want to release. Supply one repository-relative module directory listed in `go.work`. Preview the version and commit first.
+
+```sh
+pnpm run tag libs/yukino_http --dry-run
+pnpm run tag libs/yukino_http
 ```
 
-Workspace scripts (pnpm):
+The script reads local tags and the tags at the push destination of `origin`. It selects the highest numeric `<module>/vX.Y.Z` and increments only the patch number. For example, `libs/yukino_http/v0.0.10` becomes `libs/yukino_http/v0.0.11`. Modules without a stable tag start at `v0.0.1`. Prereleases, build metadata, malformed versions and tags for other modules are ignored. The root package version has no effect.
 
-```bash
-pnpm lint          # run golangci-lint across all modules
-pnpm lint:fix      # lint with auto-fix
-pnpm tag           # tag all modules with the package.json version
-```
+Both commands require read access to the push destination and committed workspace and module manifests. Publishing creates one lightweight tag on the remote at the displayed HEAD commit. Uncommitted edits are excluded. Run `git fetch --tags` to update local tags if needed.
 
-Run tests per module:
+For an offline estimate, run `pnpm run tag libs/yukino_http --dry-run --local`. This reads only local tags, which can be stale in a shallow clone or after another release. The script rejects `--local` without `--dry-run`. Publishing always checks the remote and stops if the lookup fails or `origin` has multiple push URLs.
 
-```bash
-cd libs/yukino_http && go test ./...
-cd libs/yukino_orm && go test ./...    # uses in-memory and temporary SQLite databases
-cd libs/yukino_cache && go test ./...
-cd libs/yukino_rpc && go test ./...
-cd libs/yukino_log && go test ./...
-cd libs/yukino_skiplist && go test ./...
-```
-
-## Versioning
-
-Modules are released independently with per-module git tags (`libs/yukino_http/v0.0.1`, `libs/yukino_rpc/v0.0.1`, ...). `node scripts/tag.ts` reads the version from `package.json` and tags every library module in one shot; individual modules can be pinned with `node scripts/tag.ts --cache=v0.1.0 --rpc=v0.2.0`.
+If the push fails or another publisher creates the same tag, check the remote before retrying. A new run recalculates the version and may select the next patch.
 
 ## License
 
-[MIT](./LICENSE) © hangtiancheng
+[MIT](LICENSE) © hangtiancheng

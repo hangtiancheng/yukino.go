@@ -3,7 +3,6 @@ package protocol
 import (
 	"encoding/binary"
 	"math"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -84,12 +83,12 @@ func TestPacketSizeChecksWireAndPlatformLimits(t *testing.T) {
 	if _, err := PacketSize(1, 1<<32); err == nil {
 		t.Fatal("body length exceeds wire field")
 	}
-	total, err := PacketSize(math.MaxUint32, 1)
-	if strconv.IntSize == 32 {
-		if err == nil {
-			t.Fatal("packet length exceeds int")
+	for _, pair := range [][2]uint64{{math.MaxUint32, 1}, {maxHeaderSize + 1, 0}, {1, maxWireBodySize + 1}} {
+		if _, err := PacketSize(pair[0], pair[1]); err == nil {
+			t.Errorf("accepted oversized frame %v", pair)
 		}
-	} else if err != nil || uint64(total) != 1<<32+10 {
-		t.Fatalf("packet size = %d, %v", total, err)
+	}
+	if n, err := PacketSize(maxHeaderSize, maxWireBodySize); err != nil || n != 10+maxHeaderSize+maxWireBodySize {
+		t.Fatalf("boundary size %d: %v", n, err)
 	}
 }

@@ -101,7 +101,7 @@ test("unknown paths and invalid execution IDs show the fallback", async ({
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 });
 
-test("unsafe record stays text and produces a durable condition execution", async ({
+test("@live unsafe record stays text and produces a durable condition execution", async ({
   page,
 }) => {
   await page.goto("/records");
@@ -145,7 +145,7 @@ test("unsafe record stays text and produces a durable condition execution", asyn
     .toBeTruthy();
 });
 
-test("task editor persists changes and a repeated manual key creates one run", async ({
+test("@live task editor persists changes and a repeated manual key creates one run", async ({
   page,
 }) => {
   await page.goto("/scheduled");
@@ -205,7 +205,7 @@ test("task editor persists changes and a repeated manual key creates one run", a
   }
 });
 
-test("a retry of the latest sample keeps its original record", async ({
+test("@live a retry of the latest sample keeps its original record", async ({
   request,
 }) => {
   const tasks = await request.get("/api/v1/condition-tasks");
@@ -272,4 +272,91 @@ test("late execution responses cannot replace a newer filter", async ({
       ),
   );
   await expect(page.locator("tbody")).not.toContainText("Old result");
+});
+
+test("phone layouts keep every route and execution action in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const item = {
+    id: 42,
+    task_name: "daily".repeat(32),
+    task_type: "scheduled",
+    status: "failed",
+    fire_at: new Date().toISOString(),
+    tokens_prompt: 0,
+    tokens_output: 0,
+  };
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("-tasks")) {
+      return route.fulfill({
+        json: {
+          data: [
+            {
+              id: 42,
+              name: item.task_name,
+              enabled: true,
+              table_name: "risk_records",
+              event_type: "INSERT",
+              cron_expr: "0 10 * * *",
+              timezone: "Asia/Shanghai",
+            },
+          ],
+        },
+      });
+    }
+    if (path.endsWith("/risk-records")) {
+      return route.fulfill({
+        json: {
+          data: {
+            items: [
+              {
+                id: 42,
+                title: item.task_name,
+                source: "mobile",
+                content: "text",
+                created_at: item.fire_at,
+              },
+            ],
+            total: 1,
+          },
+        },
+      });
+    }
+    if (path.endsWith("/report"))
+      return route.fulfill({ body: "identifier".repeat(50) });
+    if (path.endsWith("/executions/42"))
+      return route.fulfill({ json: { data: item } });
+    if (path.endsWith("/executions"))
+      return route.fulfill({ json: { data: { items: [item], total: 1 } } });
+    return route.fulfill({ status: 503, json: { message: "Unavailable" } });
+  });
+  for (const path of [
+    "/",
+    "/scheduled",
+    "/conditions",
+    "/records",
+    "/monitor",
+    "/executions",
+    "/executions/42",
+  ]) {
+    await page.goto(path);
+    await expect(page.locator("nav a")).toHaveCount(6);
+    if (["/conditions", "/scheduled", "/records"].includes(path))
+      await expect(
+        page.getByText(item.task_name, { exact: true }),
+      ).toBeVisible();
+    if (path === "/executions") {
+      const details = page.getByRole("link", { name: "Details" });
+      await details.scrollIntoViewIfNeeded();
+      await expect(details).toBeInViewport({ ratio: 1 });
+    }
+    if (path.endsWith("/42"))
+      await expect(page.locator(".report-body")).toContainText("identifier");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      path,
+    ).toBeLessThanOrEqual(320);
+  }
 });

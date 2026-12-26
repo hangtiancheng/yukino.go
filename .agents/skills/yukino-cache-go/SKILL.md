@@ -45,9 +45,9 @@ repository's `go.work`.
   `ErrValueRequired`; a getter may return an empty value without error.
 - Local storage clones bytes from `Set`, the getter, and peer reads.
   `ByteView.ByteSlice()` returns a copy; `String()` returns the value as a
-  string. The asynchronous `Set` path passes the original input slice to
-  `Peer.Set`: do not assume the entire distributed write owns a defensive
-  copy, or mutate that slice while synchronization may still use it.
+  string. Peer synchronization passes a separate copy to `Peer.Set`.
+  Group.Get waiters can cancel independently. Mutations retire overlapping
+  fills so an older load cannot repopulate a deleted key.
 - `WithExpiration(d)` enables expiration when `d > 0`.
   `WithCacheOptions(opts)` replaces the cache, including the byte budget:
   set `opts.MaxBytes` explicitly rather than relying on `cacheBytes`.
@@ -77,14 +77,10 @@ a non-positive cleanup interval.
   data-structure overhead. The budget is divided per bucket, with a minimum
   of one byte per bucket when a positive budget is smaller than the bucket
   count. Capacity eviction and bucket skew also affect retained entries.
-- Expiration uses `Now()`, an atomic clock advanced in 100 ms steps and
-  periodically reset from wall time. Expired values are rejected on reads
-  and removed by sweeps. `Len` and `Walk` inspect resident slots and can
-  include expired entries that have not yet been read or swept.
-- `OnEvicted` also runs for explicit deletion, clearing, and expiration.
-  Callbacks run under the bucket lock; avoid re-entering the same store.
-  `Walk` also invokes its callback under that lock; returning false stops
-  the current level's walk, not the whole store traversal.
+- Expiration uses wall-clock Unix nanoseconds. Len and Walk can include
+  expired entries until a read or cleanup sweep removes them.
+- Eviction callbacks run after unlocking and may overlap. Walk snapshots
+  each bucket and calls the visitor outside the lock. False ends traversal.
 - `Entry` contains `Key`, value-only `Size`, nanosecond `ExpireAt`
   (`math.MaxInt64` for no expiration), and `Level` (0 for L1, 1 for L2).
 - `Group.Stats()` prefixes cache statistics with `cache_`. Group
@@ -103,8 +99,9 @@ a non-positive cleanup interval.
   retry queue, or invalidation broadcast. Other cached copies can stay stale.
   Use a TTL when bounded cache lifetime is needed; this is not a
   strongly consistent store.
-- The built-in client's `Get` and `Delete` use independent three-second
-  background timeouts. `Group.Get` cancellation does not cancel a peer read.
+- The built-in GetContext observes the caller deadline and a three-second
+  timeout. Custom peers without GetContext use Get. Delete uses a separate
+  three-second background timeout in the built-in client.
   Asynchronous `Set` gets a three-second background context. A custom
   `Peer.Delete` has no context parameter and is not bounded by that context.
 - Server handlers mark requests as peer-originated, preventing another
@@ -146,7 +143,8 @@ condition still applies and also triggers automatic startup during group
 creation. Snapshots have `type: "snapshot"` and `groups` containing
 `name`, `stats`, and `entries`. The supported command is
 `{"action":"delete","group":"scores","key":"player:42"}`.
-The handler configures neither authentication nor an origin check.
+The dashboard accepts same-origin browser requests and clients without
+an Origin header. Provide authentication through the deployment.
 
 ## Example and verification
 
@@ -175,4 +173,4 @@ Avoid duplicate live group names and close each group through its owner.
 From `libs/yukino_cache`, run `go test ./...`.
 Existing tests use fake peers and fake `pb.YukinoCacheClient` implementations;
 they do not require etcd. For registry-sensitive tests, use distinct names
-and close the groups. TTL assertions must allow for the coarse clock.
+and close the groups. TTL assertions should account for scheduling delays in the wall clock.

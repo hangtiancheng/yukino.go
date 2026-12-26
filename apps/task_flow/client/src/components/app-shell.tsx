@@ -138,7 +138,7 @@ export class AppShell extends RoutedElement {
         yukino-sentry-ev={`nav${item.path === "/" ? "-dashboard" : item.path.replace(/\//g, "-")}`}
         yukino-sentry-msg={item.label}
         className={({ isActive }) =>
-          `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+          `group flex min-h-11 min-w-11 items-center justify-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors sm:justify-start ${
             isActive
               ? "bg-base-300/70 text-base-content"
               : "text-base-content/70 hover:bg-base-200 hover:text-base-content"
@@ -172,7 +172,7 @@ export class AppShell extends RoutedElement {
       >
         <div class={`alert shadow-lg ${palette}`}>
           <Icon name={icon} class="h-4 w-4" />
-          <span class="text-sm">{this.toast.text}</span>
+          <span class="text-sm wrap-anywhere">{this.toast.text}</span>
         </div>
       </div>
     );
@@ -180,7 +180,7 @@ export class AppShell extends RoutedElement {
 
   render() {
     return (
-      <div class="flex min-h-screen flex-col bg-base-100 lg:flex-row">
+      <div class="flex min-h-dvh flex-col bg-base-100 lg:flex-row">
         <a
           href="#main-content"
           class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-base-100 focus:p-3"
@@ -199,7 +199,7 @@ export class AppShell extends RoutedElement {
 
           <nav
             aria-label="Main navigation"
-            class="flex flex-1 flex-row gap-1 overflow-x-auto lg:flex-col"
+            class="flex flex-1 flex-row justify-between gap-1 overflow-x-auto sm:justify-start lg:flex-col"
           >
             {navItems.map((item) => this.navLink(item))}
           </nav>
@@ -209,14 +209,16 @@ export class AppShell extends RoutedElement {
           id="main-content"
           class="min-w-0 flex-1 px-4 py-6 sm:px-8 lg:px-12 lg:py-12"
         >
-          <div class="mx-auto max-w-6xl">{router.render()}</div>
+          <div class="mx-auto max-w-6xl max-sm:[&_input]:text-base max-sm:[&_select]:text-base max-sm:[&_textarea]:text-base">
+            {router.render()}
+          </div>
         </main>
 
         {this.toastNode()}
         {this.authenticationRequired ? (
           <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-content/20 p-4 backdrop-blur-sm">
             <form
-              class="w-full max-w-sm rounded-xl bg-base-100 p-6 shadow-xl"
+              class="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-xl bg-base-100 p-6 shadow-xl"
               role="dialog"
               aria-modal="true"
               aria-labelledby="auth-title"

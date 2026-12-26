@@ -44,18 +44,14 @@ Handlers and middleware have type `func(ctx *Context, next func())`.
 - `ctx.Set` buffers response headers; `ctx.Get` reads request headers.
   For multiple header values, use `ctx.Writer.Header().Add`.
   Buffered Content-Type takes precedence over the renderer's default.
-- `Body == nil` writes only the status line; `ctx.JSON(nil)` therefore
-  does not serialize a JSON null. Exact `[]byte`/`string` types and values
-  implementing `io.Reader` have dedicated render paths; other ordinary
-  values are JSON-marshaled.
-- JSON marshal failure writes a 500 response before committing the staged
-  status. Missing templates also write 500. These paths do not update
-  `ctx.Status`; Logger runs before deferred rendering and is not an
-  authoritative record of the final wire status.
+- JSON always uses json.Marshal, including JSON null for nil and base64
+  for byte slices. A nil body outside JSON writes just the status.
+- JSON marshal and template errors update the staged status to 500 before
+  committing a response. Logger runs before rendering.
 - Statuses 204, 205, and 304 clear the staged body and buffered
   Content-Type/Content-Length/Transfer-Encoding.
-- `BindJSON(out)` decodes once and closes the request body. It has no
-  built-in size limit. Use `Query`, `Param`, `PostForm`, and `FormFile`
+- `BindJSON(out)` requires one complete document and closes the request body.
+  It has no built-in size limit. Use `Query`, `Param`, `PostForm`, and `FormFile`
   for the corresponding request data; the caller closes files returned by
   `FormFile`.
 - `Recovery` converts panics from downstream middleware/handlers into a
@@ -114,8 +110,8 @@ copied during takeover and can override stream defaults.
   event. `Retry(ms)` and `Comment(text)` end with a blank line.
   `Done()` sends `[DONE]` as data.
 - Write methods serialize with the writer mutex and flush when the HTTP
-  writer implements `http.Flusher`. Public `Flush()` itself does not
-  acquire that mutex.
+  writer implements `http.Flusher`. Public Flush takes the same mutex.
+  Both heartbeat APIs disable the ticker for nonpositive intervals.
 - `Closed()` is the request context's done channel.
   `Stream(ch)` exits on channel closure or request cancellation; it does
   not cancel or drain the producer.
@@ -126,7 +122,8 @@ copied during takeover and can override stream defaults.
 ## WebSocket
 
 `ctx.Upgrade(opts)` performs the server handshake through HTTP hijacking.
-It checks GET, upgrade headers, version 13, and a non-empty key.
+It checks GET, upgrade headers, version 13, and a single base64 key
+encoding 16 bytes.
 Pre-hijack failures stage an HTTP error; return when an error is reported.
 
 - A nil `UpgradeOptions` is valid. `CheckOrigin == nil` accepts every
@@ -141,12 +138,9 @@ Pre-hijack failures stage an HTTP error; return when an error is reported.
   then blocking `Listen()`) or synchronous `ReadMessage/ReadJSON`.
   Register callbacks before reading, and do not mix the two read loops.
 - Public `WriteMessage`, `WriteJSON`, `Send`, `WriteText`,
-  `WriteBinary`, and `Ping` use the write mutex. Automatic pong replies
-  from the read loops bypass it, so concurrent read/write operation does
-  not have complete serialization of all outgoing frames.
-- Fragmented data is reassembled within one `readMessage` call. A control
-  frame between fragments returns immediately and loses that partial
-  message. Text-message payloads are not UTF-8 validated.
+  `WriteBinary`, and `Ping` serialize with automatic pong writes.
+- The reader handles ping and pong between fragments and checks UTF-8
+  on completed text messages.
 - Read errors and peer-close handling signal `Closed()` but do not close
   the underlying connection. Its owner must call `Close()` or
   `CloseWithMessage(code, text)`. A hijacked connection can outlive the

@@ -36,7 +36,9 @@ export class MonitorPage extends LightDomElement {
     this.loadAll();
   }
 
+  private version = 0;
   private async loadAll() {
+    const version = ++this.version;
     try {
       const [nodes, stats, cache, consensus, mirror, dead, storage] =
         await Promise.all([
@@ -48,6 +50,7 @@ export class MonitorPage extends LightDomElement {
           api.deadLetters(1, 10),
           api.monitorStorage(),
         ]);
+      if (version !== this.version) return;
       this.nodes = nodes;
       this.stats = stats;
       this.cache = cache;
@@ -58,7 +61,7 @@ export class MonitorPage extends LightDomElement {
       this.storage = storage;
       this.loadError = "";
     } catch (err) {
-      this.loadError = apiErrorMessage(err);
+      if (version === this.version) this.loadError = apiErrorMessage(err);
     }
   }
 
@@ -84,7 +87,7 @@ export class MonitorPage extends LightDomElement {
         ([k, v]) => !skip.includes(k) && v !== null && typeof v !== "object",
       )
       .map(([k, v]) => (
-        <div class="flex items-center justify-between py-1 text-xs">
+        <div class="flex items-center justify-between gap-2 py-1 text-xs wrap-anywhere">
           <span class="text-base-content/50">{k}</span>
           <span class="font-mono text-base-content/90">{String(v)}</span>
         </div>
@@ -241,6 +244,7 @@ export class MonitorPage extends LightDomElement {
               }}
             />
             <button
+              type="button"
               class={`btn rounded-full btn-primary btn-sm ${this.journalBusy ? "loading" : ""}`}
               yukino-sentry-ev="monitor-journal-lookup"
               yukino-sentry-msg="Look up fire key in the audit journal"
@@ -277,6 +281,7 @@ export class MonitorPage extends LightDomElement {
           subtitle="Node membership, scheduler stats and subsystem health"
           actions={
             <button
+              type="button"
               class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="monitor-refresh"
               yukino-sentry-msg="Refresh cluster monitor"
@@ -342,7 +347,7 @@ export class MonitorPage extends LightDomElement {
                 Scheduler Stats
               </div>
               <div class="divide-y divide-base-200">
-                <div class="flex items-center justify-between py-1 text-xs">
+                <div class="flex items-center justify-between gap-2 py-1 text-xs wrap-anywhere">
                   <span class="text-base-content/50">
                     Today's status breakdown
                   </span>

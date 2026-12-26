@@ -46,16 +46,18 @@ func startRedisRing(t *testing.T, key string) *chredis.RedisHashRing {
 	})
 
 	client := chredis.NewClient("tcp", fmt.Sprintf("127.0.0.1:%d", port), "")
+	t.Cleanup(func() { _ = client.Close() })
 	ctx := context.Background()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := client.Get(ctx, "__startup_probe__"); err == nil || errors.Is(err, go_redis.Nil) {
-			break
+			return chredis.NewRedisHashRing(key, client)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	return chredis.NewRedisHashRing(key, client)
+	t.Fatal("redis-server did not become ready")
+	return nil
 }
 
 // flakyRing injects one-shot failures into HashRing operations.

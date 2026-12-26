@@ -25,16 +25,23 @@ export class ExecutionDetailPage extends AtomElement {
   @state() private report = "";
   @state() private loadError = "";
 
+  private requestVersion = 0;
+
   protected override async loadData(): Promise<void> {
+    const version = ++this.requestVersion;
     try {
-      this.exec = await api.getExecution(this.executionId);
+      const execution = await api.getExecution(this.executionId);
+      if (version !== this.requestVersion) return;
+      this.exec = execution;
       try {
-        this.report = await api.getReport(this.executionId);
+        const report = await api.getReport(this.executionId);
+        if (version === this.requestVersion) this.report = report;
       } catch {
-        this.report = "";
+        if (version === this.requestVersion) this.report = "";
       }
     } catch (err) {
-      this.loadError = apiErrorMessage(err);
+      if (version === this.requestVersion)
+        this.loadError = apiErrorMessage(err);
     }
   }
 
@@ -132,9 +139,9 @@ export class ExecutionDetailPage extends AtomElement {
   render() {
     const exec = this.exec;
     return (
-      <div yukino-sentry-view="execution-detail">
+      <div class="wrap-anywhere" yukino-sentry-view="execution-detail">
         <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
+          <div class="flex min-w-0 flex-wrap items-center gap-3">
             <Link
               to="/executions"
               aria-label="Back to executions"
@@ -145,22 +152,23 @@ export class ExecutionDetailPage extends AtomElement {
               <Icon name="chevron-left" class="h-4 w-4" />
             </Link>
             <div>
-              <div class="flex items-center gap-2 text-lg font-semibold">
+              <div class="flex min-w-0 flex-wrap items-center gap-2 text-lg font-semibold">
                 Execution #{this.executionId}
                 {exec ? <StatusBadge status={exec.status} /> : null}
               </div>
-              <div class="mt-0.5 flex items-center gap-2 text-sm text-base-content/60">
+              <div class="mt-0.5 flex flex-wrap items-center gap-2 text-sm text-base-content/60">
                 {exec?.task_name}
                 {exec ? <TaskTypeBadge type={exec.task_type} /> : null}
               </div>
             </div>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
             {exec &&
             ["pending", "reserved", "queued", "running"].includes(
               exec.status,
             ) ? (
               <button
+                type="button"
                 class="btn gap-1 rounded-full btn-outline btn-error btn-sm"
                 yukino-sentry-ev="execution-cancel"
                 yukino-sentry-msg="Cancel execution"
@@ -172,6 +180,7 @@ export class ExecutionDetailPage extends AtomElement {
               </button>
             ) : null}
             <button
+              type="button"
               class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="execution-refresh"
               yukino-sentry-msg="Refresh execution"

@@ -11,7 +11,11 @@ A small Go library that keeps a Redis cache and a relational database in sync ac
 
 </div>
 
----
+## Local development
+
+Configure the example tests with `CACHE_ASIDE_MYSQL_DSN`, `CACHE_ASIDE_REDIS_ADDR` and optional `CACHE_ASIDE_REDIS_PASSWORD`. Use disposable data stores. Run `go test -count=1 ./...` to include the service tests and examples.
+
+[Workspace commands](../../README.md#development)
 
 ## The problem
 
@@ -150,7 +154,7 @@ The `example/` package contains integration tests against real Redis and MySQL i
 - `Test_CacheAside_Correct` — 100 concurrent writers, then verifies value correctness and the exact expected cache-hit ratio.
 - `Test_CacheAside_ReadWrite` — interleaved readers and writers on one key, asserting the disable mechanism forces every concurrent read to bypass the cache.
 
-Fill in the connection constants at the top of `example/example_test.go`, then run:
+Set the test environment variables above and run:
 
 ```bash
 go test ./example/...

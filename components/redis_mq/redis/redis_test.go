@@ -1,45 +1,51 @@
 package redis
 
 import (
-	"context"
+	"fmt"
+	"os"
 	"testing"
 )
 
-const (
+var (
 	network  = "tcp"
-	address  = "please fill in redis address"
-	password = "please fill in redis password"
+	address  = os.Getenv("REDIS_TEST_ADDR")
+	password = os.Getenv("REDIS_TEST_PASSWORD")
 )
 
 func skipWithoutRedis(t *testing.T) {
 	t.Helper()
-	if address == "please fill in redis address" {
-		t.Skip("redis address not configured, fill in the placeholders to run the integration tests")
+	if address == "" {
+		t.Skip("set REDIS_TEST_ADDR to run this test")
 	}
 }
 
-func Test_redis_xadd(t *testing.T) {
+func TestPendingUntilAcknowledged(t *testing.T) {
 	skipWithoutRedis(t)
 	client := NewClient(network, address, password)
 	defer client.Close()
-	ctx := context.Background()
-	res, err := client.XADD(ctx, "test_stream_topic", 3, "test_key", "test_val")
-	if err != nil {
-		t.Error(err)
-		return
+	topic := fmt.Sprintf("mq:pending:%d", os.Getpid())
+	ctx := t.Context()
+	defer client.Del(ctx, topic)
+	if err := client.XGroupCreate(ctx, topic, "group"); err != nil {
+		t.Fatal(err)
 	}
-	t.Log(res)
-}
-
-func Test_redis_xReaderGroup(t *testing.T) {
-	skipWithoutRedis(t)
-	client := NewClient(network, address, password)
-	defer client.Close()
-	ctx := context.Background()
-	res, err := client.XReadGroupPending(ctx, "my_group_4", "my_consumer", "stream_topic")
+	id, err := client.XADD(ctx, topic, 10, "key", "value")
 	if err != nil {
-		t.Error(err)
-		return
+		t.Fatal(err)
 	}
-	t.Log(res)
+	msgs, err := client.XReadGroup(ctx, "group", "worker", topic, 1000)
+	if err != nil || len(msgs) != 1 || msgs[0].MsgID != id {
+		t.Fatalf("delivery: %v, %v", msgs, err)
+	}
+	msgs, err = client.XReadGroupPending(ctx, "group", "worker", topic)
+	if err != nil || len(msgs) != 1 || msgs[0].MsgID != id {
+		t.Fatalf("pending: %v, %v", msgs, err)
+	}
+	if err = client.XACK(ctx, topic, "group", id); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err = client.XReadGroupPending(ctx, "group", "worker", topic)
+	if err != nil || len(msgs) != 0 {
+		t.Fatalf("after ack: %v, %v", msgs, err)
+	}
 }

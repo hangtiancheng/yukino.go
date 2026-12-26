@@ -860,12 +860,17 @@ func (s *Service) handleFire(ctx *yukino.Context, _ func()) {
 }
 
 func (s *Service) handleTelemetryLog(ctx *yukino.Context, _ func()) {
-	body, err := io.ReadAll(io.LimitReader(ctx.Request.Body, 1<<20))
+	defer ctx.Request.Body.Close()
+	body, err := io.ReadAll(ctx.Request.Body) // bounded by BodyLimitMiddleware
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		fail(ctx, http.StatusRequestEntityTooLarge, "request body is too large")
+		return
+	}
 	if err != nil {
 		fail(ctx, http.StatusBadRequest, "read body: "+err.Error())
 		return
 	}
-	defer ctx.Request.Body.Close()
 	if !json.Valid(body) {
 		fail(ctx, http.StatusBadRequest, "invalid telemetry JSON")
 		return

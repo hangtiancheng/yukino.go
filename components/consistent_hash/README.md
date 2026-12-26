@@ -11,7 +11,11 @@ A Go implementation of a consistent hash ring whose nodes live in Redis, where a
 
 </div>
 
----
+## Local development
+
+Install redis-server on PATH for the Redis suites. Tests start loopback instances on ephemeral ports and disable persistence. Run `go test -count=1 ./...` to exercise both adapters, score boundaries and node changes.
+
+[Workspace commands](../../README.md#development)
 
 ## Why not just hash `% N`?
 
@@ -144,7 +148,7 @@ consistent_hash/
 
 ```bash
 go test ./...          # local skiplist ring
-go test -run Redis     # requires a reachable Redis (edit the constants in example_test.go)
+go test -run Redis ./...  # starts local redis-server processes
 ```
 
 ## License

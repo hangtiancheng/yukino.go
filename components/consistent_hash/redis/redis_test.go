@@ -1,79 +1,49 @@
 package redis
 
 import (
-	"context"
+	"errors"
 	"testing"
 )
 
-const (
-	network  = "tcp"
-	address  = "please fill in redis address {ip}:{port}"
-	password = "please fill in redis password, empty string if none"
-)
-
-func skipWithoutRedis(t *testing.T) {
-	t.Helper()
-	if address == "please fill in redis address {ip}:{port}" {
-		t.Skip("fill in a real redis address to run this test")
+func TestSortedSetLookups(t *testing.T) {
+	client := startRedisServer(t)
+	ctx := t.Context()
+	for score, value := range map[int64]string{-3: "a", 1: "b", 5: "c"} {
+		if err := client.ZAdd(ctx, "scores", score, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matches, err := client.ZRangeByScore(ctx, "scores", 1, 1)
+	if err != nil || len(matches) != 1 || matches[0].Val != "b" {
+		t.Fatalf("exact range: %v, %v", matches, err)
+	}
+	for _, tc := range []struct {
+		name, want string
+		lookup     func() (*ScoreEntity, error)
+	}{
+		{"ceiling", "c", func() (*ScoreEntity, error) { return client.Ceiling(ctx, "scores", 3) }},
+		{"floor", "a", func() (*ScoreEntity, error) { return client.Floor(ctx, "scores", 0) }},
+		{"first", "a", func() (*ScoreEntity, error) { return client.FirstOrLast(ctx, "scores", true) }},
+		{"last", "c", func() (*ScoreEntity, error) { return client.FirstOrLast(ctx, "scores", false) }},
+	} {
+		row, err := tc.lookup()
+		if err != nil || row == nil || row.Val != tc.want {
+			t.Errorf("%s = %v, %v", tc.name, row, err)
+		}
+	}
+	if _, err := client.Floor(ctx, "scores", -4); !errors.Is(err, ErrScoreNotExist) {
+		t.Errorf("floor below minimum: %v", err)
 	}
 }
 
-func Test_ZRangeByScore(t *testing.T) {
-	skipWithoutRedis(t)
-	client := NewClient(network, address, password)
-	ctx := context.Background()
-	scoreEntity, err := client.ZRangeByScore(ctx, "my_zset", 1, 1)
-	if err != nil {
-		t.Error(err)
-		return
+func TestHashFields(t *testing.T) {
+	client := startRedisServer(t)
+	ctx := t.Context()
+	if err := client.HSet(ctx, "fields", "node", "host"); err != nil {
+		t.Fatal(err)
 	}
-	t.Errorf("score: %v", scoreEntity)
-}
-
-func Test_Ceiling(t *testing.T) {
-	skipWithoutRedis(t)
-	client := NewClient(network, address, password)
-	ctx := context.Background()
-	scoreEntity, err := client.Ceiling(ctx, "my_zset", 3)
-	if err != nil {
-		t.Error(err)
-		return
+	fields, err := client.HGetAll(ctx, "fields")
+	if err != nil || len(fields) != 1 || fields["node"] != "host" {
+		t.Fatalf("fields: %v, %v", fields, err)
 	}
-	t.Errorf("scoreEntity: %+v", scoreEntity)
-}
-
-func Test_Floor(t *testing.T) {
-	skipWithoutRedis(t)
-	client := NewClient(network, address, password)
-	ctx := context.Background()
-	scoreEntity, err := client.Floor(ctx, "my_zset", 0)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-	t.Errorf("scoreEntity: %+v", scoreEntity)
-}
-
-func Test_Last(t *testing.T) {
-	skipWithoutRedis(t)
-	client := NewClient(network, address, password)
-	ctx := context.Background()
-	scoreEntity, err := client.FirstOrLast(ctx, "my_zset", false)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-	t.Errorf("scoreEntity: %+v", scoreEntity)
-}
-
-func Test_HGetAll(t *testing.T) {
-	skipWithoutRedis(t)
-	client := NewClient(network, address, password)
-	ctx := context.Background()
-	res, err := client.HGetAll(ctx, "my_hset")
-	if err != nil {
-		t.Error(err)
-		return
-	}
-	t.Error(res)
 }

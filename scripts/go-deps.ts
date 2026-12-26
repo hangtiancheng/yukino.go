@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 
 interface LineParts {
   code: string;
@@ -87,7 +90,10 @@ function parseGoMod(goModPath: string): GoModInfo {
         currentBlock = null;
         continue;
       }
-      if (currentBlock === "require" && !comment.trim().startsWith("indirect")) {
+      if (
+        currentBlock === "require" &&
+        !comment.trim().startsWith("indirect")
+      ) {
         const tokens = tokenize(code);
         if (tokens.length > 0) {
           directDeps.add(tokens[0]);
@@ -137,8 +143,7 @@ function collectModules(rootDir: string): WorkspaceModule[] {
   for (const dir of dirs) {
     const goModPath = path.join(rootDir, dir, "go.mod");
     if (!fs.existsSync(goModPath)) {
-      console.warn(`warn: skipping ${dir} (no go.mod)`);
-      continue;
+      throw new Error(`missing module file: ${goModPath}`);
     }
     const { modulePath, directDeps } = parseGoMod(goModPath);
     modules.push({
@@ -214,5 +219,12 @@ if (
   main();
 }
 
-export { main, collectModules, parseGoMod, parseGoWork, splitComment, tokenize };
+export {
+  main,
+  collectModules,
+  parseGoMod,
+  parseGoWork,
+  splitComment,
+  tokenize,
+};
 export type { LineParts, GoModInfo, WorkspaceModule };

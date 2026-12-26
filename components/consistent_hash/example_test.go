@@ -6,45 +6,28 @@ import (
 	"time"
 
 	"github.com/hangtiancheng/yukino.go/components/consistent_hash/local"
-	"github.com/hangtiancheng/yukino.go/components/consistent_hash/redis"
 )
 
 func Test_local_consistent_hash(t *testing.T) {
-	localHashRing := local.NewSkiplistHashRing()
+	exerciseRing(t, local.NewSkiplistHashRing())
+}
+func Test_redis_consistent_hash(t *testing.T) {
+	exerciseRing(t, startRedisRing(t, "example"))
+}
+
+func exerciseRing(t *testing.T, ring HashRing) {
 	hasher := NewFnvHasher()
 	localMigrator := func(ctx context.Context, dataKeys map[string]struct{}, from, to string) error {
 		t.Logf("from: %s, to: %s, data keys: %v", from, to, dataKeys)
 		return nil
 	}
 	consistentHash := NewConsistentHash(
-		localHashRing,
+		ring,
 		hasher,
 		localMigrator,
 		WithReplicas(5),
 		WithLockExpireSeconds(5),
 	)
-	test(t, consistentHash)
-}
-
-const (
-	network  = "tcp"
-	address  = "redis address"
-	password = "redis password"
-
-	hashRingKey = "hash ring unique id"
-)
-
-func Test_redis_consistent_hash(t *testing.T) {
-	if address == "redis address" {
-		t.Skip("fill in a real redis address to run this test")
-	}
-	redisClient := redis.NewClient(network, address, password)
-	hashRing := redis.NewRedisHashRing(hashRingKey, redisClient)
-	consistentHash := NewConsistentHash(hashRing, NewFnvHasher(), nil)
-	test(t, consistentHash)
-}
-
-func test(t *testing.T, consistentHash *ConsistentHash) {
 	ctx := context.Background()
 	nodeA := "node_a"
 	weightNodeA := 2

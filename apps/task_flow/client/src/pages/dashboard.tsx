@@ -177,8 +177,8 @@ export class DashboardPage extends AtomElement {
           </div>
           <div class="mt-3 flex flex-col gap-2">
             {(nodes?.nodes ?? []).map((n) => (
-              <div class="flex items-center justify-between rounded-lg bg-base-200/70 px-3 py-2 text-xs">
-                <span class="flex items-center gap-2 font-mono">
+              <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-base-200/70 px-3 py-2 text-xs">
+                <span class="flex min-w-0 items-center gap-2 font-mono wrap-anywhere">
                   <span
                     class={`h-2 w-2 rounded-full ${n.alive ? "bg-success" : "bg-error"}`}
                   ></span>
@@ -227,6 +227,7 @@ export class DashboardPage extends AtomElement {
           subtitle={overview ? `Current node ${overview.node}` : undefined}
           actions={
             <button
+              type="button"
               class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="dashboard-refresh"
               yukino-sentry-msg="Refresh dashboard"

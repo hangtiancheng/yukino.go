@@ -33,9 +33,6 @@ const (
 	// follower election timeout.
 	MinElectionTimeout = 300 * time.Millisecond
 	MaxElectionTimeout = 500 * time.Millisecond
-	// applyChanBuffer sizes the channel between Raft and the state
-	// machine. A briefly stalled consumer should not block Raft.
-	applyChanBuffer = 256
 )
 
 // Status is the role of a node in the current term.

@@ -40,6 +40,12 @@ implementations must honor deadlines and must not enqueue a command to execute
 later after returning an error. Uncertain writes are cleaned with token checks;
 cleanup errors are returned and cleanup can be retried.
 
+## Local development
+
+Use a separate disposable Redis instance for each address in `redis_lock_ADDRS`. The test suite uses shared key names. Run it serially against those instances. Set `redis_lock_PASSWORD` if the nodes require authentication.
+
+[Workspace commands](../../README.md#development)
+
 ## Redlock
 
 ```go

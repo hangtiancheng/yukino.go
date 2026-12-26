@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	_ "net/http/pprof"
-	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/hangtiancheng/yukino.go/apps/scheduled_task/internal/app"
 )
@@ -27,12 +29,20 @@ func main() {
 
 	webServer.Start()
 
+	debug := &http.Server{Addr: "127.0.0.1:9999", ReadHeaderTimeout: 5 * time.Second}
 	go func() {
-		http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {})
-		_ = http.ListenAndServe(":9999", nil)
+		if err := debug.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Warn("profiling server stopped", "error", err)
+		}
 	}()
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	quit, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	<-quit.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := webServer.Shutdown(ctx); err != nil {
+		slog.Warn("HTTP shutdown", "error", err)
+	}
+	_ = debug.Shutdown(ctx)
 }

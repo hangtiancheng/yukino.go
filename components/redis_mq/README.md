@@ -11,7 +11,11 @@ A thin, production-minded Go wrapper over Redis Streams that gives you consumer 
 
 </div>
 
----
+## Local development
+
+Set `REDIS_TEST_ADDR` to a disposable Redis instance for integration tests. Run `go test -count=1 ./...` to cover producer delivery, pending messages and acknowledgements. The examples and Redis adapter tests also accept `REDIS_TEST_PASSWORD`.
+
+[Workspace commands](../../README.md#development)
 
 ## Why Redis Streams?
 
@@ -35,7 +39,7 @@ Producer ──XADD──>  topic (stream)
 ## Features
 
 - **Streaming producer** — `SendMsg` wraps `XADD` with an optional approximate max length, so streams stay bounded.
-- **Consumer groups** — `NewConsumer` registers the consumer, polls new entries, and also drains its pending-entries list so messages abandoned by a crashed consumer are retried.
+- **Consumer groups** — `NewConsumer` registers the consumer, polls new entries, and retries its own pending entries.
 - **Per-message retry accounting** — failures are counted per message; once `maxRetryLimit` is exceeded the message is handed to the dead-letter mailbox instead of retried forever.
 - **Pluggable dead letters** — implement `DeadLetterMailbox` to push poison messages to another stream, a table, or an alerting system. The default just logs.
 - **Graceful stop** — `Stop()` cancels the processing context and drains cleanly.
@@ -131,7 +135,7 @@ The bundled client is a deliberately small surface: `XADD`, `XACK`, `XReadGroup`
 
 ## Testing
 
-The `example/` package runs against a real Redis. Fill in the connection constants and run:
+The `example/` package runs against a real Redis. Set `REDIS_TEST_ADDR` and run:
 
 ```bash
 go test ./example/...
@@ -140,7 +144,7 @@ go test ./example/...
 ## Notes
 
 > [!NOTE]
-> Consumers drain the pending-entries list on every loop, so a message whose consumer died is picked up by a live consumer rather than waiting for `XAUTOCLAIM`. Combine with a stable `consumerID` per process and let `WithMaxRetryLimit` bound the retries.
+> A replacement with the same consumer ID can resume its pending entries. To reclaim entries from other consumers, set `WithAbandonedMessageRecovery(idle)` on Redis 6.2 or newer. Choose an idle threshold longer than normal handling time. Make callbacks idempotent because a delayed handler can finish after its entry has been reclaimed.
 
 > [!TIP]
 > Streams grow forever unless trimmed. `WithMsgQueueLen` applies an approximate `MAXLEN ~` on every `XADD`; raise it for burst tolerance or trim from the consumer side if you need a hard bound.

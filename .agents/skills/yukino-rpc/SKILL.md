@@ -40,24 +40,17 @@ Options are `WithTimeout`, `WithDialCodec`, `WithRegistry`, and
 | Static, without a non-nil registry | Uses target directly and one pool. No client limiter, circuit breaker, discovery, or load-balancer selection.                                                              |
 | Registry, with `WithRegistry(reg)` | Ignores target, discovers by service name on each call, uses the default round-robin or supplied LoadBalancer, and creates address pools and per-service/address breakers. |
 
-`WithTimeout(d <= 0)` is rejected in registry mode; static mode accepts it
-and its context-bounded operations expire immediately. Pass a positive value.
-Built-in balancer types live under `internal/`; external consumers can
-implement the public `LoadBalancer` alias using
-`Select([]rpc.Instance) rpc.Instance`.
+Both modes reject nonpositive timeouts.
 
 - `Invoke(ctx, service, method, args, reply) error` is unary and adds the
   configured timeout to the caller context.
-- `InvokeAsync(ctx, service, method, args) (*Future, error)` returns after
-  sending and starts a configured-timeout watchdog. Once sent, later caller
-  cancellation is not monitored by that watchdog.
-  Use `GetResultWithContext` or `WaitWithContext` for a bounded local wait.
-- `Future.GetResult` decodes; `Wait` returns raw decompressed bytes.
-  `DoneChan` signals completion. `OnComplete` is one callback slot:
-  replacing it on a registry future overwrites breaker accounting.
+- `InvokeAsync(ctx, service, method, args) (*Future, error)` returns after sending.
+  The configured timeout and caller cancellation can complete the future.
+  Completion removes pending state. OnComplete supports multiple callbacks.
+  Wait returns raw bytes and GetResult decodes into the supplied reply.
 - `NewStream(ctx, service, method, args) (ClientStream, error)` opens a
-  server stream. Its lifetime is governed by the caller context, not
-  `WithTimeout`. The public interface has `Recv(any) error` and
+  server stream. Setup uses the configured timeout.
+  The caller context controls its lifetime. The public interface has `Recv(any) error` and
   `Context()`; cancel the supplied context to abandon it.
 - `ClientConn.Close()` closes pools and stops its client limiter, but
   does not close a supplied Registry. Close the registry through its owner.
@@ -85,17 +78,10 @@ call become error responses. Unary handlers run synchronously in the
 connection read loop; streaming handlers run in separate goroutines.
 A slow unary call delays later requests on that connection.
 
-- Server handler contexts originate from `context.Background()`.
-  Client cancellation/deadlines are not transmitted and do not cancel server
-  work; a server stream's Context does not signal client disconnection.
-- Both unary handler forms dereference the reply before marshaling.
-  A nil reply from the context-style handler becomes an empty body, which
-  cannot be decoded as JSON.
-- `CodecProto` requires `proto.Message` values. The unary dereference
-  strips the pointer required by ordinary generated protobuf messages,
-  causing `proto codec: not proto.Message` on response encoding.
-  Do not infer working protobuf unary calls from codec registration alone.
-  Streaming Send marshals the supplied value directly.
+- Handler contexts belong to the connection. Closing a connection cancels
+  its context. Cancellation of one client RPC is local.
+- Unary handlers retain reply pointers for encoding. Use generated message
+  pointers with CodecProto. Typed nil pointers encode as null in JSON.
 - Errors crossing the wire are plain Header.Error strings reconstructed
   with `errors.New`; server error types and identities are not preserved.
 
@@ -113,19 +99,16 @@ no public compression option is exposed.
   A stream request has no distinguishing request flag; the reflected server
   signature decides the response convention. Match Invoke/NewStream to that
   signature.
-- Dispatch errors before a stream handler starts, including unknown
-  service/method and server rate rejection, are sent as unary error frames.
-  The client stream map does not receive them, so Recv can wait until its
-  context ends. Give stream calls deadlines.
+- Dispatch errors can arrive as unary errors before stream setup.
+  The client routes them to the matching stream by request ID.
+- The header limit is 64 KiB, the decoded body limit is 16 MiB and the
+  wire body limit is 17 MiB to allow gzip overhead.
 - Each address pool currently allows one TCP connection. Stream data uses
   a 64-frame buffer; a full buffer blocks the shared client read loop,
   delaying other responses on the socket. Consume promptly.
-- New TCP dials use a fixed five-second `net.DialTimeout` while holding
-  the pool mutex. Acquire checks context only before that dial, and socket
-  writes have no per-call write deadline. `WithTimeout` does not bound
-  every phase of a call.
-- Unary timeouts do not remove the corresponding pending-map entry;
-  the late response or connection shutdown removes it.
+- The pool observes context cancellation while waiting and dialing. The
+  dialer also limits connection setup to five seconds. A partial frame write
+  closes the connection. Unary completion releases pending state.
 - There is no application heartbeat. TCP closure fails pending futures and
   streams. Socket Close sets `SetLinger(0)` for TCP connections.
 
@@ -137,16 +120,10 @@ under `/github.com/hangtiancheng/yukino.go/libs/yukino_rpc/services/`;
 TTL is in seconds. Keepalive closure ends its drain goroutine without
 re-registering. `Registry.Close()` cancels its work and closes the etcd client.
 
-`Discover` initially loads a service snapshot and starts a watch, then
-returns copied map values. The list order is unspecified. The watch restarts
-after closure without a full snapshot reload or snapshot-revision continuation.
-Its cache-hit path takes an RLock and calls a helper that takes RLock again;
-a queued writer between the acquisitions can deadlock that path.
-When changing discovery, inspect these lock and resynchronization paths.
+Discover loads a snapshot, then watches from the following revision.
+A stopped watch triggers a fresh snapshot. Cached instances are copied
+and sorted by address for position-based load balancers.
 
-- Default round-robin selects by list position, so unspecified discovery
-  order prevents a stable endpoint rotation. Internal WeightedRR also binds
-  weights to positions and rejects a different list length.
 - Pools and per-service/address breakers are retained until the client is
   closed; discovery removal does not evict them.
 - The server and registry client each have a quota of 10000 requests,
@@ -154,15 +131,14 @@ When changing discovery, inspect these lock and resynchronization paths.
   the implementation is a periodic full reset, not continuous refill.
 - Registry client breakers use ten recorded outcomes, failure ratio 0.6,
   and five seconds open, then admit one half-open probe.
-  Unary outcomes are recorded via futures; stream outcomes are recorded
-  when Recv observes EOF or an error, excluding `context.Canceled`.
+  Unary outcomes are recorded via futures. A stream records its outcome
+  at termination or when Recv observes it. Cancellation is tracked separately.
 
 `Serve(listener)` accepts TCP connections. `GracefulStop()` closes the
 listener, interrupts idle reads, and waits for active handlers/streams,
 without an internal deadline. `Stop()` closes sockets without waiting for
 handlers; it can be used as a timed fallback. Stop the server to release
-its limiter. Persistent non-shutdown accept errors are retried without
-backoff and are not returned from Serve.
+its limiter. Serve returns unexpected accept errors.
 
 ## Example and verification
 

@@ -72,6 +72,7 @@ export class RecordsPage extends AtomElement {
           subtitle="Insert a row to trigger the enabled condition-task audits"
           actions={
             <button
+              type="button"
               class="btn gap-1 rounded-full btn-ghost btn-sm"
               yukino-sentry-ev="records-refresh"
               yukino-sentry-msg="Refresh risk records"
@@ -94,6 +95,7 @@ export class RecordsPage extends AtomElement {
               <div class="flex flex-wrap gap-1.5">
                 {samples.map((s, idx) => (
                   <button
+                    type="button"
                     class="btn rounded-full btn-outline btn-xs"
                     yukino-sentry-ev="records-insert-sample"
                     yukino-sentry-msg={s.title}
@@ -123,15 +125,14 @@ export class RecordsPage extends AtomElement {
                   <span class="text-xs">Content</span>
                 </div>
                 <textarea
+                  value={this.recordContent}
                   class="textarea min-h-32 w-full font-mono text-xs"
                   onInput={(e: Event) =>
                     (this.recordContent = (
                       e.target as HTMLTextAreaElement
                     ).value)
                   }
-                >
-                  {this.recordContent}
-                </textarea>
+                />
               </label>
               <label class="flex flex-col gap-1.5">
                 <div class="text-xs text-base-content/70">
@@ -146,7 +147,9 @@ export class RecordsPage extends AtomElement {
                 />
               </label>
               <button
+                type="button"
                 class={`btn rounded-full btn-primary btn-sm ${this.submitting ? "loading" : ""}`}
+                disabled={this.submitting || !this.recordContent.trim()}
                 yukino-sentry-ev="records-insert"
                 yukino-sentry-msg="Insert risk record and trigger condition tasks"
                 yukino-sentry-source={this.source}
@@ -168,13 +171,13 @@ export class RecordsPage extends AtomElement {
               <div class="flex flex-col gap-2">
                 {items.map((r) => (
                   <div class="rounded-xl border border-base-300 bg-base-100 p-3">
-                    <div class="flex items-center justify-between gap-2">
-                      <div class="flex items-center gap-2 text-sm font-medium">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium wrap-anywhere">
                         <span class="font-mono text-xs text-base-content/40">
                           #{r.id}
                         </span>
                         <span>{r.title || "Untitled"}</span>
-                        <span class="badge badge-ghost badge-xs">
+                        <span class="badge h-auto max-w-full badge-ghost badge-xs whitespace-normal">
                           {r.source}
                         </span>
                       </div>

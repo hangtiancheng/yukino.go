@@ -21,6 +21,9 @@ import (
 // ErrNoKey is returned by Get when the key does not exist in the cluster.
 var ErrNoKey = errors.New("clerk: key does not exist")
 
+// ErrClosed is returned when a clerk has stopped serving requests.
+var ErrClosed = errors.New("clerk: closed")
+
 const (
 	// retryDelay paces leader probing while no server can serve the
 	// request. FIX: the C++ clerk spun through the server ring without
@@ -40,6 +43,9 @@ type Clerk struct {
 	requestId      int
 	recentLeaderId int
 	writeSlot      chan struct{}
+	closed         chan struct{}
+	closeOnce      sync.Once
+	closeErr       error
 	logger         *slog.Logger
 }
 
@@ -77,6 +83,7 @@ func NewClerk(addrs []string, logger *slog.Logger) (*Clerk, error) {
 		clientId:       hex.EncodeToString(id),
 		recentLeaderId: 0,
 		writeSlot:      make(chan struct{}, 1),
+		closed:         make(chan struct{}),
 		logger:         logger.With("component", "clerk"),
 	}, nil
 }
@@ -86,13 +93,15 @@ func (c *Clerk) ClientId() string { return c.clientId }
 
 // Close releases all client connections.
 func (c *Clerk) Close() error {
-	var firstErr error
-	for _, conn := range c.servers {
-		if err := conn.Close(); err != nil && firstErr == nil {
-			firstErr = err
+	c.closeOnce.Do(func() {
+		close(c.closed)
+		for _, conn := range c.servers {
+			if err := conn.Close(); err != nil && c.closeErr == nil {
+				c.closeErr = err
+			}
 		}
-	}
-	return firstErr
+	})
+	return c.closeErr
 }
 
 // Get returns the value of key, or ErrNoKey if it does not exist. It
@@ -103,6 +112,11 @@ func (c *Clerk) Get(ctx context.Context, key string) (string, error) {
 	requestId := c.nextRequestId()
 	server := c.leaderHint()
 	for {
+		select {
+		case <-c.closed:
+			return "", ErrClosed
+		default:
+		}
 		args := &kvserver.GetArgs{Key: key, ClientId: c.clientId, RequestId: requestId}
 		var reply kvserver.GetReply
 		err := c.servers[server].Invoke(ctx, kvserver.ServiceName, "Get", args, &reply)
@@ -124,8 +138,8 @@ func (c *Clerk) Get(ctx context.Context, key string) (string, error) {
 			c.logger.Debug("Get RPC failed", "server", server, "key", key, "err", err)
 		}
 		server = (server + 1) % len(c.servers)
-		if !sleepCtx(ctx, retryDelay) {
-			return "", ctx.Err()
+		if err := c.waitRetry(ctx); err != nil {
+			return "", err
 		}
 	}
 }
@@ -147,6 +161,8 @@ func (c *Clerk) PutAppend(ctx context.Context, key, value, op string) error {
 	// The server deduplicates against a per-client high-water mark. Keep
 	// writes from this clerk in order across RPC attempts.
 	select {
+	case <-c.closed:
+		return ErrClosed
 	case c.writeSlot <- struct{}{}:
 		defer func() { <-c.writeSlot }()
 	case <-ctx.Done():
@@ -158,6 +174,11 @@ func (c *Clerk) PutAppend(ctx context.Context, key, value, op string) error {
 	requestId := c.nextRequestId()
 	server := c.leaderHint()
 	for {
+		select {
+		case <-c.closed:
+			return ErrClosed
+		default:
+		}
 		args := &kvserver.PutAppendArgs{
 			Key:       key,
 			Value:     value,
@@ -182,8 +203,8 @@ func (c *Clerk) PutAppend(ctx context.Context, key, value, op string) error {
 			c.logger.Debug("PutAppend RPC failed", "server", server, "op", op, "key", key, "err", err)
 		}
 		server = (server + 1) % len(c.servers)
-		if !sleepCtx(ctx, retryDelay) {
-			return ctx.Err()
+		if err := c.waitRetry(ctx); err != nil {
+			return err
 		}
 	}
 }
@@ -207,14 +228,15 @@ func (c *Clerk) noteLeader(server int) {
 	c.recentLeaderId = server
 }
 
-// sleepCtx waits for d, returning false early if ctx is done.
-func sleepCtx(ctx context.Context, d time.Duration) bool {
-	timer := time.NewTimer(d)
+func (c *Clerk) waitRetry(ctx context.Context) error {
+	timer := time.NewTimer(retryDelay)
 	defer timer.Stop()
 	select {
+	case <-c.closed:
+		return ErrClosed
 	case <-ctx.Done():
-		return false
+		return ctx.Err()
 	case <-timer.C:
-		return true
+		return nil
 	}
 }

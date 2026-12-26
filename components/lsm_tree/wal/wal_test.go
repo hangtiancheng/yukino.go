@@ -2,13 +2,15 @@ package wal
 
 import (
 	"bytes"
+	"path/filepath"
 	"testing"
 
 	"github.com/hangtiancheng/yukino.go/components/lsm_tree/memtable"
 )
 
 func Test_WAL(t *testing.T) {
-	walWriter, err := NewWALWriter("./test.wal")
+	file := filepath.Join(t.TempDir(), "test.wal")
+	walWriter, err := NewWALWriter(file)
 	if err != nil {
 		t.Error(err)
 		return
@@ -33,7 +35,7 @@ func Test_WAL(t *testing.T) {
 		}
 	}
 
-	walReader, err := NewWALReader("./test.wal")
+	walReader, err := NewWALReader(file)
 	if err != nil {
 		t.Error(err)
 		return
@@ -41,7 +43,9 @@ func Test_WAL(t *testing.T) {
 	defer walReader.Close()
 
 	restoredSkiplist := memtable.NewSkiplist()
-	walReader.RestoreToMemtable(restoredSkiplist)
+	if err := walReader.RestoreToMemtable(restoredSkiplist); err != nil {
+		t.Fatal(err)
+	}
 
 	originKVs := skiplist.All()
 	restoredKVs := restoredSkiplist.All()

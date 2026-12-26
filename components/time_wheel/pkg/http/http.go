@@ -67,7 +67,7 @@ func (c *Client) JSONDo(ctx context.Context, method, url string, header map[stri
 		return nil
 	}
 
-	respBody, err := io.ReadAll(response.Body)
+	respBody, err := io.ReadAll(http.MaxBytesReader(nil, response.Body, 1<<20))
 	if err != nil {
 		return err
 	}

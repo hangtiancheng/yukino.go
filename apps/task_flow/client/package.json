@@ -1,5 +1,5 @@
 {
-  "name": "client",
+  "name": "@yukino/task-flow-client",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -8,8 +8,16 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "format": "prettier -w ./ --experimental-cli",
-    "check": "biome check --write ./"
+    "format": "prettier --write src tests *.ts index.html package.json tsconfig.json biome.json",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check",
+    "start": "vite",
+    "typecheck": "tsc --noEmit",
+    "format:check": "prettier --check src tests *.ts index.html package.json tsconfig.json biome.json",
+    "lint": "biome lint src tests",
+    "lint:fix": "biome lint --write src tests",
+    "test:e2e": "playwright test",
+    "test:ui": "playwright test --grep-invert @live",
+    "test:live": "playwright test --grep @live"
   },
   "dependencies": {
     "jotai": "^3.0.1",
@@ -28,5 +36,21 @@
     "prettier-plugin-tailwindcss": "^0.8.1",
     "typescript": "~6.0.3",
     "vite": "^8.3.5"
-  }
+  },
+  "license": "MIT",
+  "author": "hangtiancheng",
+  "homepage": "https://github.com/hangtiancheng/yukino.go/tree/main/apps/task_flow",
+  "bugs": {
+    "url": "https://github.com/hangtiancheng/yukino.go/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hangtiancheng/yukino.go.git",
+    "directory": "apps/task_flow/client"
+  },
+  "engines": {
+    "node": ">=24",
+    "pnpm": "12.x"
+  },
+  "description": "Lit dashboard for scheduled tasks, condition triggers and execution reports"
 }

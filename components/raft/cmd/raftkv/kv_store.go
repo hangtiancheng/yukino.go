@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 )
@@ -44,6 +45,12 @@ func (k *kvStore) readCommit(commitC <-chan *string) {
 }
 
 func (k *kvStore) Propose(key, val string) {
+	k.propose(context.Background(), key, val)
+}
+func (k *kvStore) propose(ctx context.Context, key, val string) {
 	body, _ := json.Marshal(kv{Key: key, Val: val})
-	k.proposeC <- string(body)
+	select {
+	case k.proposeC <- string(body):
+	case <-ctx.Done():
+	}
 }

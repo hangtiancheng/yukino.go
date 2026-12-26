@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -80,5 +81,30 @@ func TestServeHTTPPostRejectsBadNodeID(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("POST %s: status = %d, want %d", target, rec.Code, http.StatusBadRequest)
 		}
+	}
+}
+
+func TestRejectedProposals(t *testing.T) {
+	s, values, changes := newTestService()
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "/key", 405}, {"POST", "/0", 400}, {"PUT", "/", 400}, {"PUT", "/key", 413}, {"POST", "/2", 413},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(strings.Repeat("x", 1<<20+1)))
+		s.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Errorf("%s %s: got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, method := range []string{"PUT", "POST"} {
+		s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/2", nil).WithContext(ctx))
+	}
+	if len(values)+len(changes) != 0 {
+		t.Fatal("rejected request enqueued a proposal")
 	}
 }

@@ -89,25 +89,17 @@ func (j *JSONClient) Do(ctx context.Context, method string, url string, header m
 	}
 	defer response.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(response.Body, j.readLimitBytes+1))
+	respBody, err := io.ReadAll(http.MaxBytesReader(nil, response.Body, j.readLimitBytes))
 	if err != nil {
+		if _, ok := err.(*http.MaxBytesError); ok {
+			return fmt.Errorf("http response exceeds %d bytes: %w", j.readLimitBytes, err)
+		}
 		return err
-	}
-	if int64(len(respBody)) > j.readLimitBytes {
-		return fmt.Errorf("http response exceeds %d bytes", j.readLimitBytes)
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return fmt.Errorf("http request failed with status %s: %s", response.Status, string(respBody))
 	}
 	if resp == nil || len(respBody) == 0 {
-		return nil
-	}
-
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("invalid status: %d", response.StatusCode)
-	}
-
-	if len(respBody) == 0 {
 		return nil
 	}
 

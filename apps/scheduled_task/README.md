@@ -4,6 +4,12 @@
 
 Cron-style timer definitions are expanded into concrete tasks ahead of time, fanned out across Redis-sharded time slices, and executed by a horizontally scalable worker fleet — with per-slice distributed locking, deduplication, and Prometheus metrics.
 
+## Local development
+
+The HTTP API limits request bodies to 1 MiB and expects one JSON document per write. Metrics are available at `/metrics`. On SIGINT or SIGTERM the server allows up to ten seconds for HTTP shutdown. Set `SCHEDULED_TASK_TEST_DSN` to a disposable MySQL database for the DAO integration tests.
+
+[Workspace commands](../../README.md#development)
+
 ## Architecture
 
 ```text
@@ -94,13 +100,13 @@ All sections except `mysql` and `redis` fall back to defaults when omitted.
 
 ```bash
 # 1. edit conf.yml with your MySQL and Redis endpoints
-# 2. start
+# 2. build and run in the foreground (SIGINT or SIGTERM drains HTTP requests)
 ./start.sh
 # or
 go run ./cmd/scheduled_task
 ```
 
-The process starts the migrator, scheduler, monitor, and web server together, and exposes a pprof server on `:9999` and Prometheus metrics for scraping.
+The process starts the migrator, scheduler, monitor, and web server together, and exposes a pprof server on `127.0.0.1:9999` and Prometheus metrics for scraping.
 
 ## HTTP API
 

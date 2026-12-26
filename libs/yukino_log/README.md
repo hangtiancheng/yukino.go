@@ -9,6 +9,12 @@ The package requires Go 1.26 or later. It uses only the standard library.
 
 Import path: `github.com/hangtiancheng/yukino.go/libs/yukino_log`.
 
+## Local development
+
+Stop log producers before calling `Stop` on the async backend. Check errors from both `Flush` and `Stop` so a failed write is visible to the application. Use a dedicated temporary directory when testing rotation.
+
+[Workspace commands](../../README.md#development)
+
 ## Install
 
 ```bash

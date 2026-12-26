@@ -3,6 +3,12 @@
 A SQLite query builder for Go. It uses `database/sql` and the pure Go
 `modernc.org/sqlite` driver. Tests run locally with CGO disabled.
 
+## Local development
+
+Use `CGO_ENABLED=0 go test ./...` for the pure-Go driver and run the race suite separately with CGO enabled. For concurrency tests use a file in `t.TempDir()`. Private in-memory databases share a single connection per engine.
+
+[Workspace commands](../../README.md#development)
+
 ## Quick start
 
 ```sh

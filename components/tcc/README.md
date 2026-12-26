@@ -11,7 +11,11 @@ A distributed transaction manager implementing the TCC (Try-Confirm-Cancel) patt
 
 </div>
 
----
+## Local development
+
+Run `make test` for local tests or `make cover` for the whole module. Set `TCC_TEST_MYSQL_DSN` and `TCC_TEST_REDIS_ADDR` for the database-backed example. Supply `TCC_TEST_REDIS_PASSWORD` when needed. `make clean` removes only codecov.report.
+
+[Workspace commands](../../README.md#development)
 
 ## The pattern
 

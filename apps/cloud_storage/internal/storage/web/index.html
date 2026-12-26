@@ -54,19 +54,20 @@
 
         <button
           type="button"
-          class="cursor-pointer rounded-md bg-sky-700 px-6 py-3 text-white hover:bg-sky-800 motion-safe:transition motion-safe:hover:-translate-y-0.5"
+          id="uploadButton"
+          class="w-full cursor-pointer rounded-md bg-sky-700 px-6 py-3 text-white hover:bg-sky-800 disabled:cursor-wait disabled:opacity-60 motion-safe:transition motion-safe:hover:-translate-y-0.5 sm:w-auto"
           onclick="uploadFile()"
         >
           &#11014;&#65039; Upload
         </button>
-        <p id="status" class="mt-4 min-h-[1.2em]" role="status"></p>
+        <p id="status" class="mt-4 min-h-[1.2em] wrap-anywhere" role="status"></p>
       </section>
 
       <section class="rounded-[10px] bg-white p-5 shadow-md sm:p-8">
         <h2 class="text-lg font-bold">Stored files</h2>
         {{range .Files}}
         <div class="flex flex-col items-start justify-between gap-4 border-b border-gray-200 py-4 sm:flex-row sm:items-center sm:px-4">
-          <div class="flex min-w-0 flex-wrap items-center gap-4">
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-4">
             <span class="min-w-0 wrap-anywhere">
               <svg aria-hidden="true" class="inline-block size-5 align-text-bottom fill-none stroke-sky-700" viewBox="0 0 24 24" stroke-width="1.75" stroke-linejoin="round">
                 <path d="M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h6" />
@@ -80,7 +81,7 @@
             <span>{{.Time}}</span>
           </div>
           <a
-            class="shrink-0 rounded-md bg-sky-700 px-4 py-2 text-white hover:bg-sky-800"
+            class="w-full shrink-0 rounded-md bg-sky-700 px-4 py-3 text-center text-white hover:bg-sky-800 sm:w-auto"
             href="{{.URL}}"
             download
           >&#11015;&#65039; Download</a>
@@ -93,6 +94,8 @@
 
     <script>
       async function uploadFile() {
+        const button = document.getElementById("uploadButton");
+        if (button.disabled) return;
         const input = document.getElementById("fileInput");
         const status = document.getElementById("status");
         const storageType = document.querySelector(
@@ -100,11 +103,13 @@
         ).value;
         const file = input.files[0];
         if (!file) {
-          alert("Please choose a file first.");
+          status.textContent = "Please choose a file first.";
+          input.focus();
           return;
         }
         // The server expects a base64 encoded file name in the FileName header.
-        const encodedName = btoa(unescape(encodeURIComponent(file.name)));
+        const encodedName = btoa(String.fromCharCode(...new TextEncoder().encode(file.name)));
+        button.disabled = true;
         status.textContent = "Uploading...";
         try {
           const resp = await fetch("/upload", {
@@ -123,6 +128,8 @@
           }
         } catch (err) {
           status.textContent = "Network error: " + err;
+        } finally {
+          button.disabled = false;
         }
       }
     </script>

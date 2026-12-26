@@ -109,7 +109,7 @@ func TestGroupSetDeleteClearAndExpiration(t *testing.T) {
 	ctx := context.Background()
 	group := NewGroup("group-set-delete", 1024, GetterFunc(func(ctx context.Context, key string) ([]byte, error) {
 		return []byte("loaded"), nil
-	}), WithExpiration(20*time.Millisecond))
+	}), WithExpiration(time.Hour))
 	defer group.Close()
 
 	if err := group.Set(ctx, "key", []byte("manual")); err != nil {

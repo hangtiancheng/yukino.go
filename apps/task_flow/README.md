@@ -4,6 +4,12 @@ Conditional and scheduled AI tasks, delivered by a distributed Go monolith. The 
 
 Task definitions contain a prompt and an optional model. The openai/openai-go agent calls MySQL and Redis tools, then writes a Markdown report with execution metadata, evidence, recommendations, and a tool log.
 
+## Local development
+
+Run the commands below from this directory in separate shells. Both Docker and local client builds require the sibling packages `../yukino.js/packages/lit-jsx` and `../yukino-sentry/sentry` relative to the repository root. Build each package with its own repository tooling first. Compose must support BuildKit additional build contexts. The client image copies the package manifests and dist directories and installs from the root lockfile.
+
+[Workspace commands](../../README.md#development)
+
 ## Run with Docker
 
 ```sh
@@ -126,6 +132,8 @@ pnpm exec playwright install chromium
 pnpm test
 pnpm build
 ```
+
+Run `pnpm test:ui` from the workspace root for browser checks without MySQL, Redis or model credentials. The `pnpm test:live` suite writes records and can trigger paid requests. Use a dedicated test deployment.
 
 Browser tests use a dedicated port and verify navigation, light DOM, mobile width, real form submission, stored-payload escaping, task editing, and repeated manual request keys. The manual-run browser check can make a model request to the configured provider. The live provider and Sentry delivery need configured credentials and endpoints.
 

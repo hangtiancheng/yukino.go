@@ -2,6 +2,12 @@
 
 Go HTTP framework, inspired by Koa.js. Features include deferred response, Trie-based routing, middleware composition, WebSocket (RFC 6455), and Server-Sent Events. Zero external dependencies.
 
+## Local development
+
+`BindJSON` closes the body and requires exactly one JSON document. Trailing whitespace is accepted. Wrap the request body with `http.MaxBytesReader` before binding to enforce an application limit. SSE and WebSocket heartbeats accept a nonpositive interval to disable the ticker and still return a safe stop function.
+
+[Workspace commands](../../README.md#development)
+
 ## Quick Start
 
 ```go
@@ -28,7 +34,7 @@ func main() {
 go get github.com/hangtiancheng/yukino.go/libs/yukino_http
 ```
 
-Requires Go 1.21+.
+Requires Go 1.26+.
 
 ## Architecture
 

@@ -2,6 +2,8 @@ package yukino_http
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 )
@@ -95,7 +97,18 @@ func (ctx *Context) PostForm(key string) string {
 
 func (ctx *Context) BindJSON(out any) error {
 	defer ctx.Request.Body.Close()
-	return json.NewDecoder(ctx.Request.Body).Decode(out)
+	dec := json.NewDecoder(ctx.Request.Body)
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	// Require EOF so trailing bytes also pass through any request size limit.
+	if _, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("expected a single JSON value")
+	}
+	return nil
 }
 
 func (ctx *Context) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {

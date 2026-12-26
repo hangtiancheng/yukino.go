@@ -1,7 +1,10 @@
 package webserver
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"sync"
 
@@ -33,7 +36,15 @@ func NewServer(timer *TimerApp, task *TaskApp, confProvider *conf.WebServerAppCo
 		confProvider: confProvider,
 	}
 
-	s.app.Use(CorsHandler())
+	s.app.Use(CorsHandler(), func(ctx *yukino.Context, next func()) {
+		const maxBody = 1 << 20
+		if ctx.Request.ContentLength > maxBody {
+			ctx.Throw(http.StatusRequestEntityTooLarge, "request body is too large")
+			return
+		}
+		ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, maxBody)
+		next()
+	})
 
 	s.timerRouter = s.app.Router("/api/timer/v1")
 	s.taskRouter = s.app.Router("/api/task/v1")
@@ -52,10 +63,14 @@ func (s *Server) Start() {
 func (s *Server) start() {
 	conf := s.confProvider.Get()
 	go func() {
-		if err := s.app.Listen(fmt.Sprintf(":%d", conf.Port)); err != nil {
+		if err := s.app.Listen(fmt.Sprintf(":%d", conf.Port)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			panic(err)
 		}
 	}()
+}
+
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.app.Shutdown(ctx)
 }
 
 func (s *Server) RegisterTimerRouter() {

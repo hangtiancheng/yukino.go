@@ -6,7 +6,7 @@ The Go service loads a YAML file and resolves secrets through named environment 
 
 Use a unique node ID per instance, or the default hostname/process ID. Give every instance a writable report path, trace path, and local journal path. Container images create these paths for the non-root server user. A cluster can serve reports from MySQL even when a local report file is absent.
 
-Set API and internal callback tokens for a network-accessible deployment. Health and readiness checks are public. Other API endpoints require the configured bearer token. Internal callbacks require their token, or loopback access when no token is configured. Place public traffic behind TLS termination. The browser stores its API token for the current tab session.
+Set API and internal callback tokens for a network-accessible deployment. Health and readiness checks and the telemetry ingestion route are public. Limit telemetry traffic at the reverse proxy. JSON requests accept one document and have a 1 MiB limit. Other API endpoints require the configured bearer token. Internal callbacks require their token, or loopback access when no token is configured. Place public traffic behind TLS termination. The browser stores its API token for the current tab session.
 
 Readiness checks SQL and Redis connectivity. Cache and replica health are shown separately. An unavailable SQL replica does not prevent primary-backed execution. A configured distributed cache registry must be available for startup discovery.
 
@@ -54,4 +54,4 @@ Client telemetry is collected at `/api/v1/telemetry/log` by default. Server trac
 
 Automated tests use isolated database names and Redis keys. They exercise transactional rollback, direct SQL changes, concurrent relay/dispatch/consumer calls, outage recovery, abandoned Streams entries, timeout persistence, Bloom behavior, bounded worker lifecycle, and status reconciliation past the first page.
 
-The Docker cluster is validated with two server nodes, replicated MySQL/Redis, distributed report-cache discovery, and a stopped Redis primary followed by Sentinel promotion and server reconnection. These functional tests do not constitute a capacity benchmark or a live-model quality evaluation.
+For a cluster smoke test, start two server nodes, replicated MySQL/Redis, distributed report-cache discovery, and check both readiness endpoints. In a disposable deployment stop the Redis primary, then verify Sentinel promotion and server reconnection. These functional tests do not constitute a capacity benchmark or a live-model quality evaluation.

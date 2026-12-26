@@ -122,3 +122,12 @@ func assertPanics(t *testing.T, fn func()) {
 	}()
 	fn()
 }
+
+func TestDecodedBodyLimit(t *testing.T) {
+	if _, err := readBody(bytes.NewReader([]byte("1234")), 4); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := readBody(bytes.NewReader([]byte("12345")), 4); !errors.Is(err, ErrBodyTooLarge) || data != nil {
+		t.Fatalf("oversize: %v, %v", data, err)
+	}
+}

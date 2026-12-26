@@ -211,13 +211,13 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("invalid mysql database name")
 	}
 	if c.Redis.Mode == "cluster" && c.Redis.DB != 0 {
-		return fmt.Errorf("Redis Cluster requires database 0")
+		return fmt.Errorf("cluster mode requires database 0")
 	}
 	if c.Redis.Mode != "" && c.Redis.Mode != "standalone" && c.Redis.Mode != "sentinel" && c.Redis.Mode != "cluster" {
 		return fmt.Errorf("invalid Redis mode")
 	}
 	if c.Redis.Mode == "sentinel" && (len(c.Redis.Addresses) == 0 || c.Redis.MasterName == "") {
-		return fmt.Errorf("Sentinel requires addresses and master_name")
+		return fmt.Errorf("sentinel mode requires addresses and master_name")
 	}
 	if (c.Cache.EtcdEndpoints == "") != (c.Cache.CacheServerAddr == "") {
 		return fmt.Errorf("report cache requires both etcd_endpoints and cache_server_addr")

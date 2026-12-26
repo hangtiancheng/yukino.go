@@ -4,28 +4,70 @@
   "version": "0.0.3",
   "description": "Go infrastructure libraries, distributed components, deployable Go servers",
   "license": "MIT",
-  "author": "https://github.com/hangtiancheng",
+  "author": "hangtiancheng",
   "type": "module",
   "scripts": {
-    "lint": "go list -f '{{.Dir}}/...' -m | xargs golangci-lint run",
-    "lint:fix": "go list -f '{{.Dir}}/...' -m | xargs golangci-lint run --fix",
+    "lint": "make lint",
+    "lint:go": "make lint-go",
+    "lint:client": "make lint-client",
+    "lint:fix": "make lint LINT_FLAGS=--fix",
     "tag": "node scripts/tag.ts",
-    "format:go": "gofmt -w ./",
+    "format:go": "make format-go",
     "format:task-flow": "pnpm --dir ./apps/task_flow/client format",
-    "format": "run-p format:*",
-    "git:config": "git config user.name hangtiancheng && git config user.email '161043261@qq.com'",
-    "git:commit": "git add -A && git commit -m \"feat: Introduce new features\"",
-    "git:push": "pnpm git:commit && git push origin main",
-    "prepare": "husky"
+    "format": "make format",
+    "prepare": "husky",
+    "test": "make test",
+    "test:go": "make test-go",
+    "test:scripts": "make test-scripts",
+    "vet": "make vet",
+    "race": "make race",
+    "cover": "make cover",
+    "build": "make build",
+    "build:go": "make build-go",
+    "build:client": "make build-client",
+    "check": "make check",
+    "dev": "make dev",
+    "preview": "make preview",
+    "e2e": "make e2e",
+    "clean": "make clean",
+    "test:race": "make race",
+    "test:e2e": "make e2e",
+    "fmt": "make format",
+    "format:check": "make fmt-check",
+    "deps:check": "make deps-check",
+    "deps:go": "node scripts/go-deps.ts",
+    "rename": "node scripts/rename.ts",
+    "typecheck": "pnpm --dir apps/task_flow/client run typecheck",
+    "test:ui": "make test-ui",
+    "test:live": "make test-live"
   },
   "devDependencies": {
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
-    "npm-run-all2": "^9.0.4"
+    "lint-staged": "^17.6.0"
   },
   "lint-staged": {
-    "*.{go,json,jsonc,js,cjs,mjs,jsx,ts,cts,mts,tsx,html,vue,css,scss,md,mdx}": [
-      "sh -c 'pnpm format'"
-    ]
-  }
+    "*.go": "gofmt -w",
+    "apps/task_flow/client/**/*.{ts,tsx,css,json,html}": "pnpm --dir apps/task_flow/client exec prettier --write"
+  },
+  "private": true,
+  "homepage": "https://github.com/hangtiancheng/yukino.go#readme",
+  "bugs": {
+    "url": "https://github.com/hangtiancheng/yukino.go/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hangtiancheng/yukino.go.git"
+  },
+  "engines": {
+    "node": ">=24",
+    "pnpm": "12.x"
+  },
+  "keywords": [
+    "go",
+    "distributed-systems",
+    "raft",
+    "rpc",
+    "cache",
+    "task-scheduler"
+  ]
 }

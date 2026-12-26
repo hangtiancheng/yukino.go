@@ -5,7 +5,7 @@ import (
 )
 
 func Test_SSTWriter(t *testing.T) {
-	conf, err := NewConfig("./lsm", WithSSTDataBlockSize(16))
+	conf, err := NewConfig(t.TempDir(), WithSSTDataBlockSize(16))
 	if err != nil {
 		t.Error(err)
 		return
@@ -23,6 +23,9 @@ func Test_SSTWriter(t *testing.T) {
 	sstWriter.Append([]byte("ef"), []byte("gh"))
 
 	_, blockToFilter, index := sstWriter.Finish()
+	if err := sstWriter.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if len(blockToFilter) != 2 {
 		t.Errorf("unexpect filter len: %d", len(blockToFilter))
 	}
@@ -32,11 +35,11 @@ func Test_SSTWriter(t *testing.T) {
 	}
 
 	if _, ok := blockToFilter[16]; !ok {
-		t.Error("miss filter key: 19")
+		t.Error("miss filter key: 16")
 	}
 
 	if len(index) != 3 {
-		t.Errorf("unexpect index len: %d", len(index))
+		t.Fatalf("unexpected index length: %d", len(index))
 	}
 
 	if string(index[0].Key) != "`" || index[0].PrevBlockOffset != 0 || index[0].PrevBlockSize != 0 {
@@ -47,7 +50,8 @@ func Test_SSTWriter(t *testing.T) {
 		t.Errorf("invalid index1: %+v", index[1])
 	}
 
-	if string(index[2].Key) != "ef" || index[2].PrevBlockOffset != 16 || index[1].PrevBlockSize != 16 {
+	// The last block holds only "ef" and "gh" plus three one-byte lengths.
+	if string(index[2].Key) != "ef" || index[2].PrevBlockOffset != 16 || index[2].PrevBlockSize != 7 {
 		t.Errorf("invalid index2: %+v", index[2])
 	}
 }

@@ -1,8 +1,10 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +35,17 @@ func TestNoContentCallback(t *testing.T) {
 	defer server.Close()
 	if err := NewClient().JSONPost(t.Context(), server.URL, nil, nil, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLargeCallbackResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{}" + strings.Repeat(" ", 1<<20)))
+	}))
+	defer server.Close()
+	var result any
+	var limit *http.MaxBytesError
+	if err := NewClient().JSONGet(t.Context(), server.URL, nil, nil, &result); !errors.As(err, &limit) {
+		t.Fatalf("expected size error, got %v", err)
 	}
 }

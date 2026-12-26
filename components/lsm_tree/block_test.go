@@ -7,7 +7,7 @@ import (
 )
 
 func Test_Block_ToBytes(t *testing.T) {
-	conf, err := NewConfig("./lsm")
+	conf, err := NewConfig(t.TempDir())
 	if err != nil {
 		t.Error(err)
 		return

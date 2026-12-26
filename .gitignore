@@ -205,3 +205,4 @@ libs/yukino_log/logs/
 
 # yukino_skiplist local persistence
 libs/yukino_skiplist/store/
+components/tcc/codecov.report

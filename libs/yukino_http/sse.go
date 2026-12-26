@@ -91,6 +91,9 @@ func (w *SSEWriter) Comment(text string) {
 }
 
 func (w *SSEWriter) Heartbeat(interval time.Duration) func() {
+	if interval <= 0 {
+		return func() {}
+	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {

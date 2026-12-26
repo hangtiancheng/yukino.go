@@ -2,8 +2,10 @@ package time_wheel
 
 import (
 	"container/list"
-	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"runtime"
 	"sync"
 	"testing"
@@ -160,58 +162,46 @@ func Test_TimeWheel_StopReleasesGoroutines(t *testing.T) {
 	t.Fatalf("goroutines leaked after Stop: before=%d, after=%d", before, runtime.NumGoroutine())
 }
 
-const (
-	network  = "tcp"
-	address  = "please fill in redis address"
-	password = "please fill in redis password"
-)
-
-var (
-	callbackURL    = "please fill in callback url"
-	callbackMethod = "POST"
-	callbackReq    any
-	callbackHeader map[string]string
-)
-
 func Test_RedisDelayQueue(t *testing.T) {
-	if address == "please fill in redis address" || callbackURL == "please fill in callback url" {
-		t.Skip("fill in the redis/callback constants at the top of this file to run this integration test")
+	addr := os.Getenv("WHEEL_TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("requires a dedicated WHEEL_TEST_REDIS_ADDR")
 	}
-
-	delayQueue := NewRedisDelayQueue(
-		redis.NewClient(network, address, password),
-		time_wheel_http.NewClient(),
-	)
-	defer delayQueue.Stop()
-
-	ctx := context.Background()
-	if err := delayQueue.AddTask(ctx, "test1", &RedisDelayTask{
-		CallbackURL: callbackURL,
-		Method:      callbackMethod,
-		Req:         callbackReq,
-		Header:      callbackHeader,
-	}, time.Now().Add(time.Second)); err != nil {
-		t.Error(err)
-		return
+	calls := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case calls <- r.URL.Path:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	client := redis.NewClient("tcp", addr, os.Getenv("WHEEL_TEST_REDIS_PASSWORD"))
+	defer client.Close()
+	queue := NewRedisDelayQueue(client, time_wheel_http.NewClient())
+	defer queue.Stop()
+	deadline := time.Now().Add(time.Second)
+	for _, key := range []string{"removed", "active"} {
+		task := &RedisDelayTask{CallbackURL: srv.URL + "/" + key, Method: "POST"}
+		if err := queue.AddTask(t.Context(), key, task, deadline); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	if err := delayQueue.AddTask(ctx, "test2", &RedisDelayTask{
-		CallbackURL: callbackURL,
-		Method:      callbackMethod,
-		Req:         callbackReq,
-		Header:      callbackHeader,
-	}, time.Now().Add(4*time.Second)); err != nil {
-		t.Error(err)
-		return
+	if err := queue.RemoveTask(t.Context(), "removed", deadline); err != nil {
+		t.Fatal(err)
 	}
-
-	if err := delayQueue.RemoveTask(ctx, "test2", time.Now().Add(4*time.Second)); err != nil {
-		t.Error(err)
-		return
+	select {
+	case got := <-calls:
+		if got != "/active" {
+			t.Fatalf("callback %q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("missing callback")
 	}
-
-	<-time.After(5 * time.Second)
-	t.Log("ok")
+	queue.Stop()
+	if len(calls) != 0 {
+		t.Fatal("unexpected additional callback")
+	}
 }
 
 func TestWheelCatchesUpDroppedTicks(t *testing.T) {

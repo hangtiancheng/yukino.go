@@ -11,7 +11,11 @@ A complete, dependency-free LSM storage engine written in Go: write-ahead log, l
 
 </div>
 
----
+## Local development
+
+Keep one writer process per data directory. Preserve WAL and SST files together during recovery. Run `go test -race -count=1 ./...` to include concurrent access and torn WAL tests before changing the on-disk format.
+
+[Workspace commands](../../README.md#development)
 
 ## What's inside
 

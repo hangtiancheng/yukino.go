@@ -3,6 +3,9 @@ package yukino_cache
 import (
 	"context"
 	"log"
+	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +38,27 @@ type dashboardCommand struct {
 
 var dashboardOnce sync.Once
 
+// Native clients can omit Origin. Browser clients must share the dashboard origin.
+func dashboardOriginAllowed(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true
+	}
+	if len(origins) != 1 {
+		return false
+	}
+	u, err := url.Parse(origins[0])
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return err == nil && u.Scheme == scheme && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && strings.EqualFold(u.Host, r.Host)
+}
+
 func DashboardHandler() func(ctx *yukino_http.Context, next func()) {
 	return func(ctx *yukino_http.Context, next func()) {
 		ws, err := ctx.Upgrade(&yukino_http.UpgradeOptions{
+			CheckOrigin:     dashboardOriginAllowed,
 			ReadBufferSize:  4096,
 			WriteBufferSize: 4096,
 		})
