@@ -1,0 +1,29 @@
+{
+  "name": "@yukino/cloud-storage-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && webpack --disable-interpret --mode production",
+    "dev": "webpack --disable-interpret --mode development --watch"
+  },
+  "dependencies": {
+    "jotai": "^3.0.1",
+    "lit": "^3.3.3",
+    "lucide-static": "^1.61.0",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "@yukino.js/lit-jsx": "file:../../../../yukino.js/packages/lit-jsx",
+    "@yukino.js/sentry": "file:../../../../yukino-sentry/sentry",
+    "daisyui": "^5.7.50",
+    "html-webpack-plugin": "^5.6.8",
+    "minimizer-webpack-plugin": "^5.16.3",
+    "postcss": "^8.5.0",
+    "postcss-loader": "^8.2.0",
+    "ts-loader": "^9.5.2",
+    "typescript": "~6.0.3",
+    "webpack": "^5.114.4",
+    "webpack-cli": "^6.0.1"
+  }
+}

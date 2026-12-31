@@ -1,0 +1,10 @@
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/task_flow/client
+**/node_modules
+**/dist
+**/.env*
+**/test-results
+**/playwright-report

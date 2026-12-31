@@ -1,0 +1,8 @@
+packages:
+  - apps/task_flow/client
+  - apps/cloud_storage/client
+
+allowBuilds:
+  esbuild: true
+
+minimumReleaseAge: 0

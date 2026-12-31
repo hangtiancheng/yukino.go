@@ -1,0 +1,56 @@
+{
+  "name": "@yukino/task-flow-client",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "format": "prettier --write src tests *.ts index.html package.json tsconfig.json biome.json",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check",
+    "start": "vite",
+    "typecheck": "tsc --noEmit",
+    "format:check": "prettier --check src tests *.ts index.html package.json tsconfig.json biome.json",
+    "lint": "biome lint src tests",
+    "lint:fix": "biome lint --write src tests",
+    "test:e2e": "playwright test",
+    "test:ui": "playwright test --grep-invert @live",
+    "test:live": "playwright test --grep @live"
+  },
+  "dependencies": {
+    "jotai": "^3.0.1",
+    "lit": "^3.3.3",
+    "lucide-static": "^1.61.0",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.3",
+    "@playwright/test": "^1.64.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@yukino.js/lit-jsx": "file:../../../../yukino.js/packages/lit-jsx",
+    "@yukino.js/sentry": "file:../../../../yukino-sentry/sentry",
+    "daisyui": "^5.7.50",
+    "prettier": "^3.9.10",
+    "prettier-plugin-tailwindcss": "^0.8.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.5"
+  },
+  "license": "MIT",
+  "author": "hangtiancheng",
+  "homepage": "https://github.com/hangtiancheng/yukino.go/tree/main/apps/task_flow",
+  "bugs": {
+    "url": "https://github.com/hangtiancheng/yukino.go/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hangtiancheng/yukino.go.git",
+    "directory": "apps/task_flow/client"
+  },
+  "engines": {
+    "node": ">=24",
+    "pnpm": ">=12"
+  },
+  "description": "Lit dashboard for scheduled tasks, condition triggers and execution reports"
+}

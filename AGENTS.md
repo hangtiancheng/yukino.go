@@ -1,0 +1,17 @@
+- Repo layout:
+  - libs/: Go infrastructure libraries
+    - libs/yukino_cache (Invoke yukino-cache-go skill)
+    - libs/yukino_http (Invoke yukino-http skill)
+    - libs/yukino_log
+    - libs/yukino_orm (Invoke yukino-orm skill)
+    - libs/yukino_rpc (Invoke yukino-rpc skill)
+    - libs/yukino_skiplist
+  - components/: Distributed components (cache_aside, consistent_hash, lsm_tree, raft, redis_lock, redis_mq, tcc, time_wheel), consumed as Go modules by apps
+  - apps/: deployable Go servers
+    - apps/cloud_storage: cloud storage service and log backup daemon
+    - apps/raft_kv: linearizable Raft key-value store
+    - apps/scheduled_task: distributed cron / scheduled task service
+    - apps/task_flow: real enterprise conditional & scheduled task platform (server/ + client/ + docker)
+  - scripts/: repo tooling (go-deps.ts, tag.ts, rename.ts)
+
+- Prefer TypeScript scripts run with Node.js. Use shell scripts when Node.js is unavailable in the target environment.

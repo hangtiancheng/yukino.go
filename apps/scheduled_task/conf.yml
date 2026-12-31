@@ -1,0 +1,6 @@
+mysql:
+  dsn: please enter mysql dsn
+
+redis:
+  address: please enter redis address
+  password: please enter redis password

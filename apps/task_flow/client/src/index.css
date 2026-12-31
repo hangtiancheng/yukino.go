@@ -1,0 +1,83 @@
+@import "tailwindcss" source("./");
+@plugin "daisyui" {
+  themes: false;
+}
+@plugin "daisyui/theme" {
+  name: "light";
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+
+  --color-base-100: #ffffff;
+  --color-base-200: #f5f6fb;
+  --color-base-300: #e2e5f0;
+  --color-base-content: #222942;
+  --color-primary: #6546cf;
+  --color-primary-content: var(--color-base-100);
+  --color-secondary: #9740ac;
+  --color-secondary-content: var(--color-base-100);
+  --color-accent: #007670;
+  --color-accent-content: var(--color-base-100);
+  --color-neutral: #485575;
+  --color-neutral-content: var(--color-base-100);
+  --color-info: #1566b1;
+  --color-info-content: var(--color-base-100);
+  --color-success: #087654;
+  --color-success-content: var(--color-base-100);
+  --color-warning: #965500;
+  --color-warning-content: var(--color-base-100);
+  --color-error: #c03956;
+  --color-error-content: var(--color-base-100);
+  --radius-selector: 0.75rem;
+  --radius-field: 0.625rem;
+  --radius-box: 0.875rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/theme" {
+  name: "dark";
+  default: false;
+  prefersdark: false;
+  color-scheme: dark;
+
+  --color-base-100: #1d2334;
+  --color-base-200: #141928;
+  --color-base-300: #31394e;
+  --color-base-content: #e3e8f6;
+  --color-primary: #b6a4ff;
+  --color-primary-content: var(--color-base-100);
+  --color-secondary: #e3a6ff;
+  --color-secondary-content: var(--color-base-100);
+  --color-accent: #64dece;
+  --color-accent-content: var(--color-base-100);
+  --color-neutral: #adbad3;
+  --color-neutral-content: var(--color-base-100);
+  --color-info: #80c5ff;
+  --color-info-content: var(--color-base-100);
+  --color-success: #5fdbac;
+  --color-success-content: var(--color-base-100);
+  --color-warning: #ffcb72;
+  --color-warning-content: var(--color-base-100);
+  --color-error: #ff93a1;
+  --color-error-content: var(--color-base-100);
+  --radius-selector: 0.75rem;
+  --radius-field: 0.625rem;
+  --radius-box: 0.875rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@layer utilities {
+  .input,
+  .textarea,
+  .select {
+    @apply -outline-offset-2;
+  }
+}

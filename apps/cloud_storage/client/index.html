@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Yukino Cloud Storage</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="/h-mark.svg"
+      media="(prefers-color-scheme: light)"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="/h-icon.svg"
+      media="(prefers-color-scheme: dark)"
+    />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="1024x1024"
+      href="/h-mark.png"
+      media="(prefers-color-scheme: light)"
+    />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="1024x1024"
+      href="/h-icon.png"
+      media="(prefers-color-scheme: dark)"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="/apple-touch-icon-180x180.png"
+    />
+    <script>
+      const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+      function applyTheme() {
+        let theme;
+        try {
+          theme = localStorage.getItem("cloud-storage-theme");
+        } catch {}
+        document.documentElement.dataset.theme =
+          theme === "light" || theme === "dark"
+            ? theme
+            : systemTheme.matches
+              ? "dark"
+              : "light";
+      }
+      applyTheme();
+      systemTheme.addEventListener("change", applyTheme);
+      window.addEventListener("storage", applyTheme);
+    </script>
+  </head>
+
+  <body>
+    <script type="application/json" id="files">[[go .Files go]]</script>
+    <noscript>
+      [[go range .Files go]]
+      <p><a href="[[go .URL go]]" download>[[go .Name go]]</a></p>
+      [[go else go]]No files uploaded yet.[[go end go]]
+    </noscript>
+    <cloud-storage></cloud-storage>
+    <script><%= compilation.assets["storage.js"].source().toString().replace(/<(?=\/script)/gi, "\\x3c") %></script>
+  </body>
+</html>
